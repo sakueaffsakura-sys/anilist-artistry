@@ -35,6 +35,7 @@
 - Reader pages (`ReaderPage`) reserve 70vh until loaded so native lazy loading only fetches pages near the reader, show a retry on error, and the next chapter's data and first pages are prefetched once the reader passes half of the chapter.
 
 - Use RLS reads and server APK signing; minimum-only edits preserve files and publication.
+- Android update contract (`/api/public/version`): legacy fields stay as they are (old APKs read `update_required` and `apk_download_url`); since app 2.87 the response also has `update_available`, `released_at` and `changes` (at most `APP_CHANGES_LIMIT` published releases newer than `version_code`, newest first). Releases saved without "Exigir esta versão" show an optional "Nova versão disponível" card in sideloaded apps; Play Store installs are sent to the Play Store instead.
 - Follow docs/MIGRATIONS.md; never auto-run unjournaled SQL containing pending changes.
 - duplicadas-app/ is a separate Android app (Nov 2026, owner's request) that finds duplicate works, bad synopses and broken covers in the MediocreScan catalog (read-only): the owner types the API token in the app (stored on the phone only); a native foreground service (`android-src/DupEngine.java`, tested by `test/DupEngineTest.java`) reads the catalog, details and covers with adaptive pacing and keeps running with the app closed, and the app merges its numbered results and groups duplicates locally (`www/dup.js`); built by .github/workflows/duplicadas-apk.yml into the `duplicadas-apk` release (duplicadas.apk). See duplicadas-app/README.md.
 
