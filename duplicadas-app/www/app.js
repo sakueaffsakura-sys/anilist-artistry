@@ -413,11 +413,11 @@
     }
     if (e.type === "page") {
       setBar(e.page, e.pages);
-      jsCat = { step: e.step, page: e.page, pages: e.pages, count: e.count };
+      jsCat = { step: e.step, page: e.page, pages: e.pages, count: e.count, added: e.added, totalItems: e.totalItems || (jsCat && jsCat.totalItems) || 0 };
       $("run-text").textContent = `${STEP_NAME[e.step] || e.step}${e.letter ? ` “${e.letter}”` : ""}: página ${fmt(e.page)}${e.pages ? ` de ${fmt(e.pages)}` : ""} · +${e.added} nova${e.added === 1 ? "" : "s"}`;
       $("run-sub").textContent = `${fmt(e.count)} obras lidas${e.totalItems ? ` de ${fmt(e.totalItems)}` : ""} · ${elapsed()}`;
       $("st-works").textContent = fmt(e.count);
-      renderLanes();
+      renderSteps();
       return;
     }
     if (e.type === "detail" || e.type === "cover") {
@@ -426,7 +426,7 @@
       $("run-text").textContent = `${e.type === "cover" ? "Capas" : "Detalhes"}: ${fmt(e.n)} de ${fmt(e.of)} · ${e.title}`;
       const left = (e.of - e.n) * (e.type === "cover" ? coverGapS() + 0.5 : Math.max(1, Number(settings.gap) || 2.5)) * 1000;
       $("run-sub").textContent = `${elapsed()}${left > 5000 ? ` · falta uns ${dur(left)}` : ""}`;
-      if (e.n % 5 === 0) renderLanes();
+      if (e.n % 5 === 0) renderSteps();
     }
   }
   /** Roda uma leitura (uma de cada vez), mostrando o andamento no painel. Devolve true se terminou. */
@@ -581,7 +581,13 @@
         parts.push(h.novos ? `${fmt(h.novos)} grupo${h.novos === 1 ? "" : "s"} novo${h.novos === 1 ? "" : "s"} (${fmt(h.grupos)} no total)` : `${fmt(h.grupos)} grupo${h.grupos === 1 ? "" : "s"}`);
         if (h.problemas != null) parts.push(`${fmt(h.problemas)} problema${h.problemas === 1 ? "" : "s"}`);
       }
-      hl.append(el("li", { className: h.err ? "err" : null }, el("b", { text: when(h.at) }), el("span", { text: `${parts.join(" · ")}${h.ms ? ` · ${dur(h.ms)}` : ""}` })));
+      // Linha do tempo: data, o principal (erro em rosa) e o resto embaixo.
+      let main = parts[0] || "", rest = parts.slice(1);
+      if (h.err) { const cut = main.indexOf(". "); if (cut > 0) { rest = [main.slice(cut + 2)].concat(rest); main = main.slice(0, cut + 1); } }
+      const sub = rest.concat(h.ms ? [dur(h.ms)] : []).join(" · ");
+      hl.append(el("li", { className: h.err ? "err" : null }, el("span", { className: "tl-dot", "aria-hidden": "true" }),
+        el("div", { className: "tl-card" }, el("b", { className: "tl-date", text: when(h.at) }),
+          el("div", { className: "tl-txt" }, el("p", { className: "tl-main", text: main }), sub ? el("p", { className: "tl-sub", text: sub }) : null))));
     });
     // Ferramentas.
     const p = cat.progress;
@@ -594,38 +600,93 @@
     renderHero();
   }
 
-  /* ---------- Faixas de andamento (catálogo, detalhes, capas) ---------- */
-  function lane(key, share, text, active) {
-    const row = document.querySelector(`.lane[data-l="${key}"]`);
-    row.classList.toggle("active", Boolean(active));
-    row.querySelector(".bar span").style.width = `${Math.max(0, Math.min(100, Math.round(share * 100)))}%`;
-    $("ln-" + key).textContent = text;
-  }
-  function renderLanes() {
-    const all = Array.from(cat.works.values());
-    const total = all.length, det = all.filter((w) => w.detailed).length;
-    const withCover = all.filter((w) => w.cover).length, checked = all.filter((w) => w.cover && w.coverInfo).length;
-    const s = bgStatus, live = BG && bgRunning();
-    const p = cat.progress;
-    // Catálogo.
-    let cShare = p && p.step === "pronto" ? 1 : 0, cText = p && p.step === "pronto" ? `completo · ${fmt(total)} obras` : total ? `${fmt(total)} obras até agora` : "ainda não lido";
-    let cActive = false;
-    if (live && s && (s.phase === "catalogo" || s.phase === "recentes")) {
-      cActive = true;
-      cShare = s.catPages ? s.catPage / s.catPages : s.phase === "recentes" ? 0.5 : 0;
-      cText = `${s.phase === "recentes" ? "obras novas" : STEP_NAME[s.catStep] || "lendo"} · página ${fmt(s.catPage)}${s.catPages ? ` de ${fmt(s.catPages)}` : ""} · ${fmt(s.known)} obras`;
-    } else if (jsCat) {
-      cActive = true;
-      cShare = jsCat.pages ? jsCat.page / jsCat.pages : 0.5;
-      cText = `${STEP_NAME[jsCat.step] || jsCat.step} · página ${fmt(jsCat.page)}${jsCat.pages ? ` de ${fmt(jsCat.pages)}` : ""} · ${fmt(jsCat.count)} obras`;
+  /* ---------- Etapas da procura: abas e o cartão de andamento ---------- */
+  // Aba escolhida (toque); sem escolha, mostra a etapa que está rodando.
+  let stepPick = null, phaseKey = null, phaseAt = Date.now(), catPrev = { page: 0, known: 0, added: 0 };
+  const STEP_ICON = {};
+  document.querySelectorAll(".steps [data-step]").forEach((b) => {
+    STEP_ICON[b.dataset.step] = b.querySelector("svg").innerHTML;
+    b.onclick = () => { stepPick = b.dataset.step; renderSteps(); };
+  });
+  /** Etapa rodando agora (null = nenhuma). */
+  function activeStep() {
+    const s = bgStatus;
+    if (BG && bgRunning() && s) {
+      if (s.phase === "catalogo" || s.phase === "recentes") return "catalogo";
+      if (s.phase === "detalhes" || (s.phase === "pausa" && s.detailsLeft > 0)) return suspects().length ? "suspeitas" : "detalhes";
+      if (s.phase === "capas") return "capas";
+      return null;
     }
-    lane("cat", cShare, cText, cActive);
-    // Detalhes e capas: o que já entrou no catálogo; o ritmo vem do motor (ou da tela).
-    const dRate = live && s ? s.detailsPerMin : rateOf(jsRate.det), cRate = live && s ? s.coversPerMin : rateOf(jsRate.cov);
-    const dActive = live ? Boolean(s && s.detailsLeft > 0 && s.phase !== "pausa") : busy === "details" || (autoBusy && (autoStep === "suspeitas" || autoStep === "detalhes"));
-    const vActive = live ? Boolean(s && s.coversLeft > 0) : busy === "covers" || (autoBusy && autoStep === "capas");
-    lane("det", total ? det / total : 0, total ? `${fmt(det)} de ${fmt(total)}${dActive && dRate ? ` · ${fmt(dRate)}/min` : ""}` : "—", dActive);
-    lane("cov", withCover ? checked / withCover : 0, withCover ? `${fmt(checked)} de ${fmt(withCover)}${vActive && cRate ? ` · ${fmt(cRate)}/min` : ""}` : "—", vActive);
+    if (autoBusy) return autoStep;
+    if (busy === "catalog" || busy === "letters" || busy === "recent") return "catalogo";
+    if (busy === "details") return "detalhes";
+    if (busy === "covers") return "capas";
+    return null;
+  }
+  /** O que o cartão mostra para cada etapa: título, linha roxa, barra, obras e tempo. */
+  function stepView(step, running) {
+    const all = Array.from(cat.works.values());
+    const total = all.length;
+    const s = bgStatus, live = BG && bgRunning() && s;
+    const since = dur(Date.now() - phaseAt);
+    if (step === "catalogo") {
+      const p = cat.progress;
+      if (running && live && (s.phase === "catalogo" || s.phase === "recentes")) {
+        if (s.catPage !== catPrev.page) { catPrev = { page: s.catPage, known: s.known, added: Math.max(0, s.known - catPrev.known) }; }
+        return { title: `${s.phase === "recentes" ? "Obras novas" : STEP_NAME[s.catStep] || "Leitura"}: página ${fmt(s.catPage)}${s.catPages ? ` de ${fmt(s.catPages)}` : ""}`,
+          sub: `+${fmt(catPrev.added)} nova${catPrev.added === 1 ? "" : "s"} obra${catPrev.added === 1 ? "" : "s"}`, share: s.catPages ? s.catPage / s.catPages : 0,
+          meta: `${fmt(Math.max(total, s.known))} obras lidas`, time: since };
+      }
+      if (running && jsCat) {
+        return { title: `${STEP_NAME[jsCat.step] || jsCat.step}: página ${fmt(jsCat.page)}${jsCat.pages ? ` de ${fmt(jsCat.pages)}` : ""}`,
+          sub: `+${fmt(jsCat.added)} nova${jsCat.added === 1 ? "" : "s"} obra${jsCat.added === 1 ? "" : "s"}`, share: jsCat.pages ? jsCat.page / jsCat.pages : 0,
+          meta: `${fmt(jsCat.count)} obras lidas${jsCat.totalItems ? ` de ${fmt(jsCat.totalItems)}` : ""}`, time: since };
+      }
+      const done = p && p.step === "pronto";
+      return { title: done ? "Catálogo completo" : total ? "Leitura do catálogo parada" : "Catálogo ainda não lido",
+        sub: done && p.finished ? `Lido em ${when(p.finished)}` : p && p.step && p.step !== "pronto" && total ? `Continua de ${STEP_NAME[p.step] || p.step}, página ${fmt(p.page)}` : "Lê sozinho quando o token estiver salvo",
+        share: done ? 1 : 0, meta: `${fmt(total)} obras salvas`, time: null };
+    }
+    if (step === "suspeitas") {
+      const ids = new Set();
+      if (result) for (const g of result.groups) for (const w of g.works) ids.add(w.id);
+      const det = Array.from(ids).filter((id) => cat.works.has(id) && cat.works.get(id).detailed).length;
+      const near = result && result.near ? result.near.length : 0;
+      return { title: `Suspeitas: ${fmt(det)} de ${fmt(ids.size)} conferidas`, sub: `${fmt(result ? result.groups.length : 0)} grupos · nomes, sinopses e autores`,
+        share: ids.size ? det / ids.size : 0, meta: near ? `${fmt(near)} quase suspeitas na fila` : `${fmt(total)} obras no catálogo`, time: running ? since : null };
+    }
+    if (step === "capas") {
+      const withCover = all.filter((w) => w.cover).length, checked = all.filter((w) => w.cover && w.coverInfo).length;
+      const rate = live ? s.coversPerMin : rateOf(jsRate.cov), left = withCover - checked;
+      const broken = problems ? problems.counts.cover : 0;
+      return { title: `Capas: ${fmt(checked)} de ${fmt(withCover)}`, sub: running && rate ? `${fmt(rate)} por minuto, várias ao mesmo tempo` : `${fmt(broken)} com problema`,
+        share: withCover ? checked / withCover : 0, meta: `${fmt(left)} faltam`, time: running && rate && left ? `~${dur((left / rate) * 60_000)}` : null };
+    }
+    const det = all.filter((w) => w.detailed).length, left = total - det;
+    const rate = live ? s.detailsPerMin : rateOf(jsRate.det);
+    return { title: `Detalhes: ${fmt(det)} de ${fmt(total)}`, sub: running && rate ? `${fmt(rate)} por minuto · sinopses e nomes alternativos` : "Sinopses, nomes alternativos e autores",
+      share: total ? det / total : 0, meta: `${fmt(left)} faltam`, time: running && rate && left ? `~${dur((left / rate) * 60_000)}` : null };
+  }
+  function renderSteps() {
+    const act = activeStep();
+    if (act !== phaseKey) { phaseKey = act; phaseAt = Date.now(); }
+    const shown = stepPick || act || "catalogo";
+    document.querySelectorAll(".steps [data-step]").forEach((b) => {
+      const k = b.dataset.step;
+      b.setAttribute("aria-selected", String(k === shown));
+      b.classList.toggle("running", k === act);
+    });
+    const v = stepView(shown, shown === act);
+    $("prog-icon").firstElementChild.innerHTML = STEP_ICON[shown === "catalogo" || shown === "suspeitas" ? "suspeitas" : shown];
+    $("prog-title").textContent = v.title;
+    $("prog-sub").textContent = v.sub;
+    const pct = Math.max(0, Math.min(100, Math.round(v.share * 100)));
+    $("prog-bar").style.width = `${pct}%`;
+    $("prog-bar").parentElement.classList.toggle("live", shown === act);
+    $("prog-pct").textContent = `${pct}%`;
+    $("prog-meta").textContent = v.meta;
+    $("prog-time-wrap").hidden = !v.time;
+    $("prog-time").textContent = v.time || "";
   }
 
   /* ---------- Procura no celular (motor nativo, continua com o app fechado) ---------- */
@@ -722,7 +783,7 @@
       }
       mergedSeq = after;
       for (const h of events) addHistory(h);
-      if (merged) { renderStats(); renderLanes(); }
+      if (merged) { renderStats(); renderSteps(); }
       if (mergedSeq > ls.get("dup-bg-seq", 0) && (save || Date.now() - lastSave > 30_000)) await bgSave();
     } catch (e) {
       // Sem resultados agora: tenta na próxima.
@@ -787,19 +848,9 @@
     if (live && s) title = PHASE_TITLE[s.phase] || "Procurando";
     else if (autoBusy) title = { catalogo: "Lendo o catálogo", suspeitas: "Conferindo suspeitas", capas: "Conferindo capas", detalhes: "Lendo detalhes" }[autoStep] || "Procurando";
     else title = busy && busy !== "test" ? "Trabalhando" : !getToken() ? "Falta o token" : offline ? "Sem internet" : !settings.auto ? "Automático desligado" : !cat.works.size ? "Pronto para começar" : BG && s && s.error ? "Procura parada" : "Tudo em dia";
-    $("hero-title").textContent = title;
+    $("hero-title").textContent = working && s && s.phase === "pausa" ? title : working ? `${title}...` : title;
     $("hero-kicker").textContent = !settings.auto ? "Procurar sozinho (desligado)" : "Procurar sozinho";
-    renderLanes();
-    // Linha do segundo plano.
-    const line = $("bg-line");
-    line.hidden = !(BG && live && s);
-    if (BG && live && s) {
-      const leftMs = Math.max(s.detailsPerMin ? (s.detailsLeft / s.detailsPerMin) * 60_000 : 0, s.coversPerMin ? (s.coversLeft / s.coversPerMin) * 60_000 : 0);
-      const parts = [s.phase === "pausa" && s.waitReason ? `${s.waitReason} · volta às ${hhmm(s.waitUntil)}` : "Rodando no celular, mesmo com o app fechado",
-        s.phase !== "espera" && s.gapMs ? `ritmo ${(s.gapMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s` : null,
-        s.phase !== "espera" && leftMs > 60_000 ? `termina em ~${dur(leftMs)}` : null];
-      $("bg-text").textContent = parts.filter(Boolean).join(" · ");
-    }
+    renderSteps();
     // Avisos: bateria e notificações (sem isso o Android pode parar a procura com o app fechado).
     const warn = $("bg-warn");
     const needBattery = BG && settings.auto && bgInfo && bgInfo.battery === false;
@@ -813,8 +864,10 @@
     const missing = [settings.covers && covLeft ? `capas de ${fmt(covLeft)}` : null, settings.deep && left ? `detalhes de ${fmt(left)}` : null].filter(Boolean);
     let next;
     if (BG) {
+      const ritmo = s && s.gapMs ? ` Ritmo ${(s.gapMs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s.` : "";
       next = live && s && s.phase === "espera" ? `Tudo conferido. Próxima olhada nas obras novas às ${hhmm(s.nextAt)}, com o app aberto ou fechado.`
-        : live ? "Pode fechar o app: a procura continua e avisa na barra de notificações. Parar guarda o que já foi feito."
+        : live && s && s.phase === "pausa" && s.waitReason ? `${s.waitReason}. Volta sozinho às ${hhmm(s.waitUntil)}.`
+        : live ? `Pode fechar o app: a procura continua no celular. Parar guarda o que já foi feito.${ritmo}`
         : !getToken() ? "Cole o token acima: o app lê o catálogo, procura as duplicadas e confere tudo sozinho."
         : !settings.auto ? "Ligue para ele procurar sozinho, mesmo com o app fechado."
         : (s && s.error) || lastError ? `Parou: ${(s && s.error) || lastError}` : "Toque em Atualizar agora para começar.";
@@ -827,10 +880,10 @@
         : [nr ? `Próxima procura às ${hhmm(nr)}` : "A próxima procura começa já", missing.length && cat.works.size ? `faltam ${missing.join(" e ")} obras` : null, lastError ? `último erro: ${lastError}` : null].filter(Boolean).join(" · ") + ".";
     }
     $("hero-next").textContent = next;
-    const reading = live ? true : Boolean(busy) && busy !== "test";
-    $("cat-stop").hidden = !(reading || autoBusy);
-    $("auto-now").hidden = Boolean(!BG && (autoBusy || reading));
-    $("auto-now").textContent = live ? "Buscar novas" : "Atualizar agora";
+    // Um botão grande: Parar enquanto trabalha; senão Atualizar agora (Buscar novas com o celular já ligado).
+    $("cat-stop").hidden = !working;
+    $("auto-now").hidden = working;
+    $("auto-now-text").textContent = live ? "Buscar obras novas" : "Atualizar agora";
   }
   function addHistory(h) {
     history.unshift(h);

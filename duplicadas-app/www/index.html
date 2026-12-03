@@ -3,22 +3,34 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#0b0712" />
   <title>Duplicadas</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="wall" class="wall" aria-hidden="true" hidden></div>
   <header class="top">
-    <h1 class="logo" aria-label="Duplicadas"><span aria-hidden="true" data-t="Duplicadas">Duplicadas</span></h1>
-    <p class="tag">Obras repetidas na MediocreScan</p>
+    <img class="top-art" src="img/topo.jpg" alt="" aria-hidden="true" />
+    <div class="brand">
+      <svg class="logo-icon" viewBox="0 0 48 48" aria-hidden="true">
+        <defs>
+          <linearGradient id="lg-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ead9ff" /><stop offset="1" stop-color="#9b6bff" /></linearGradient>
+          <linearGradient id="lg-mid" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b37bff" /><stop offset="1" stop-color="#7c3aed" /></linearGradient>
+        </defs>
+        <path class="ly ly3" d="M5 31.5l19 9.5 19-9.5" fill="none" stroke="url(#lg-mid)" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" />
+        <path class="ly ly2" d="M5 23.5l19 9.5 19-9.5" fill="none" stroke="url(#lg-mid)" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" />
+        <path class="ly ly1" d="M24 5.5l19 9.5-19 9.5-19-9.5z" fill="rgba(155,107,255,.35)" stroke="url(#lg-top)" stroke-width="3" stroke-linejoin="round" />
+      </svg>
+      <div>
+        <h1 class="logo">Duplicadas</h1>
+        <p class="tag">Obras repetidas na MediocreScan</p>
+        <span class="tag-line" aria-hidden="true"></span>
+      </div>
+    </div>
   </header>
 
   <main>
-    <!-- Painel: estado da procura automática, números, novidades e histórico. -->
+    <!-- Painel: procura, números, problemas, novidades e histórico. -->
     <section id="v-painel" class="view">
       <article id="need-token" class="card need" hidden>
         <h2>Comece pelo token</h2>
@@ -31,23 +43,26 @@
 
       <article id="hero" class="card hero">
         <div class="hero-top">
+          <span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c2.6-1 5.6-1 9 1 3.4-2 6.4-2 9-1v13c-2.6-1-5.6-1-9 1-3.4-2-6.4-2-9-1z"/><path d="M12 6.5v13"/></svg></span>
           <div class="grow">
             <p id="hero-kicker" class="kicker">Procurar sozinho</p>
             <h2 id="hero-title" class="hero-title">Pronto</h2>
           </div>
-          <label class="switch"><input id="set-auto" type="checkbox" /><span class="track" aria-hidden="true"></span><span class="sr">Procurar sozinho</span></label>
+          <label class="switch"><input id="set-auto" type="checkbox" /><span class="track" aria-hidden="true"><svg class="knob-ic" viewBox="0 0 24 24"><path d="M7 12.5l3.2 3.2L17 9" /></svg></span><span class="sr">Procurar sozinho</span></label>
         </div>
-        <div class="lanes" aria-label="Andamento">
-          <div class="lane" data-l="cat"><div class="lane-h"><span>Catálogo</span><b id="ln-cat"></b></div><div class="bar"><span></span></div></div>
-          <div class="lane" data-l="det"><div class="lane-h"><span>Detalhes e sinopses</span><b id="ln-det"></b></div><div class="bar"><span></span></div></div>
-          <div class="lane" data-l="cov"><div class="lane-h"><span>Capas</span><b id="ln-cov"></b></div><div class="bar"><span></span></div></div>
+        <div class="steps" role="tablist" aria-label="Etapas da procura">
+          <button type="button" class="step" role="tab" data-step="catalogo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c2.6-1 5.6-1 9 1 3.4-2 6.4-2 9-1v13c-2.6-1-5.6-1-9 1-3.4-2-6.4-2-9-1z"/><path d="M12 6.5v13"/></svg><span>Catálogo</span></button>
+          <button type="button" class="step" role="tab" data-step="suspeitas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><span>Suspeitas</span></button>
+          <button type="button" class="step" role="tab" data-step="capas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.8"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg><span>Capas</span></button>
+          <button type="button" class="step" role="tab" data-step="detalhes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.9" r=".7" fill="currentColor"/></svg><span>Detalhes</span></button>
         </div>
-        <p id="bg-line" class="bg-line" hidden><span class="beacon" aria-hidden="true"></span><span id="bg-text"></span></p>
-        <div id="bg-warn" class="bg-warn" hidden>
-          <p id="bg-warn-text"></p>
-          <div class="row tight">
-            <button id="bg-battery" type="button" class="btn small">Liberar bateria</button>
-            <button id="bg-notif" type="button" class="btn ghost small">Permitir avisos</button>
+        <div class="prog">
+          <img class="prog-art" src="img/busca.jpg" alt="" aria-hidden="true" />
+          <div class="prog-body">
+            <p class="prog-title"><span id="prog-icon" class="prog-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span><span id="prog-title"></span></p>
+            <p id="prog-sub" class="prog-sub"></p>
+            <div class="prog-row"><div class="pbar"><span id="prog-bar"></span></div><b id="prog-pct">0%</b></div>
+            <p class="prog-meta"><svg class="ic mini" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c2.6-1 5.6-1 9 1 3.4-2 6.4-2 9-1v13c-2.6-1-5.6-1-9 1-3.4-2-6.4-2-9-1z"/><path d="M12 6.5v13"/></svg><span id="prog-meta"></span><span id="prog-time-wrap" class="prog-time"><span class="sep">·</span><svg class="ic mini" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.4l3 2"/></svg><span id="prog-time"></span></span></p>
           </div>
         </div>
         <div id="run" class="run" hidden>
@@ -55,46 +70,52 @@
           <p id="run-text" class="run-text" role="status"></p>
           <p id="run-sub" class="note"></p>
         </div>
-        <p id="hero-next" class="note"></p>
-        <div class="row">
-          <button id="auto-now" type="button" class="btn primary">Atualizar agora</button>
-          <button id="cat-stop" type="button" class="btn ghost" hidden>Parar</button>
+        <p class="pill-info"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="7.9" r=".7" fill="currentColor"/></svg><span id="hero-next"></span></p>
+        <div id="bg-warn" class="bg-warn" hidden>
+          <p id="bg-warn-text"></p>
+          <div class="row tight">
+            <button id="bg-battery" type="button" class="btn small">Liberar bateria</button>
+            <button id="bg-notif" type="button" class="btn ghost small">Permitir avisos</button>
+          </div>
         </div>
+        <button id="cat-stop" type="button" class="big-btn" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/></svg><span>Parar</span><i class="stripes" aria-hidden="true"></i></button>
+        <button id="auto-now" type="button" class="big-btn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.6h-4.6"/></svg><span id="auto-now-text">Atualizar agora</span><i class="stripes" aria-hidden="true"></i></button>
       </article>
 
       <div class="stats" aria-label="Números">
-        <div class="stat"><strong id="st-works">0</strong><span>obras lidas</span></div>
-        <div class="stat"><strong id="st-detail">0%</strong><span>com detalhes</span><div class="mini-bar"><span id="st-detail-bar"></span></div></div>
-        <div class="stat"><strong id="st-groups">0</strong><span>grupos</span></div>
+        <div class="stat s-works"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c2.6-1 5.6-1 9 1 3.4-2 6.4-2 9-1v13c-2.6-1-5.6-1-9 1-3.4-2-6.4-2-9-1z"/><path d="M12 6.5v13"/></svg></span><div><strong id="st-works">0</strong><span>Obras lidas</span></div><svg class="deco-wave" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26 C30 26 45 8 75 12 S110 4 120 2 L120 30 L0 30 Z" /></svg></div>
+        <div class="stat s-detail"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l8.5 4.7-8.5 4.7-8.5-4.7z"/><path d="M3.5 12.4l8.5 4.7 8.5-4.7"/><path d="M3.5 16.4l8.5 4.7 8.5-4.7"/></svg></span><div><strong id="st-detail">0%</strong><span>Com detalhes</span><div class="mini-bar"><span id="st-detail-bar"></span></div></div></div>
+        <div class="stat s-groups"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.3" r="3.2"/><path d="M3.5 19.5c.5-3.6 2.8-5.4 5.5-5.4s5 1.8 5.5 5.4"/><circle cx="16.6" cy="9.2" r="2.6"/><path d="M15.6 14c2.6.1 4.4 1.8 5 5"/></svg></span><div><strong id="st-groups">0</strong><span>Grupos</span></div><i class="deco-blob" aria-hidden="true"></i></div>
       </div>
 
       <div id="levels" class="levels">
-        <button type="button" class="lvl alta" data-go="alta"><strong id="n-alta">0</strong><span>Certeza alta</span></button>
-        <button type="button" class="lvl provavel" data-go="provavel"><strong id="n-provavel">0</strong><span>Provável</span></button>
-        <button type="button" class="lvl talvez" data-go="talvez"><strong id="n-talvez">0</strong><span>Talvez</span></button>
+        <button type="button" class="lvl alta" data-go="alta"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.2 12.3l2.6 2.6 5-5.2"/></svg></span><span><strong id="n-alta">0</strong><span>Certeza alta</span></span></button>
+        <button type="button" class="lvl provavel" data-go="provavel"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.5v.5"/><circle cx="12" cy="16.7" r=".7" fill="currentColor"/></svg></span><span><strong id="n-provavel">0</strong><span>Provável</span></span></button>
+        <button type="button" class="lvl talvez" data-go="talvez"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 13.2c1.6-3.1 3.7-3.1 5.3-1.4s3.7 1.7 5.3-1.4 3.7-1.7 2.4 0"/></svg></span><span><strong id="n-talvez">0</strong><span>Talvez</span></span></button>
       </div>
 
       <article class="card probs-card">
-        <div class="card-h"><h2>Problemas</h2><button id="pr-grave" type="button" class="link" data-gp="graves" hidden></button></div>
+        <div class="card-h"><h2><svg class="ic h-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2l8.8 15.3H3.2z"/><path d="M12 10v4.4"/><circle cx="12" cy="17.1" r=".7" fill="currentColor"/></svg>Problemas</h2><button id="pr-grave" type="button" class="pill-grave" data-gp="graves" hidden></button></div>
         <div class="probs">
-          <button type="button" class="pbtn" data-gp="desc"><strong id="pr-desc">0</strong><span>sinopses zuadas</span><small id="pr-desc-sub"></small></button>
-          <button type="button" class="pbtn" data-gp="cover"><strong id="pr-cover">0</strong><span>capas quebradas</span><small id="pr-cover-sub"></small></button>
+          <button type="button" class="pbtn desc" data-gp="desc"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/><path d="M9 12h6M9 15h6M9 18h4"/></svg></span><span class="pb-txt"><strong id="pr-desc">0</strong><span>Sinopses zuadas</span><small id="pr-desc-sub"></small></span><i class="corner" aria-hidden="true"></i></button>
+          <button type="button" class="pbtn cover" data-gp="cover"><span class="tile"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.8"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg></span><span class="pb-txt"><strong id="pr-cover">0</strong><span>Capas quebradas</span><small id="pr-cover-sub"></small></span><i class="corner" aria-hidden="true"></i></button>
         </div>
       </article>
 
       <article id="news" class="card" hidden>
-        <div class="card-h"><h2>Novas desde a última vez</h2><button id="news-all" type="button" class="link">Ver todas</button></div>
+        <div class="card-h"><h2><svg class="ic h-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l8.5 4.7-8.5 4.7-8.5-4.7z"/><path d="M3.5 12.4l8.5 4.7 8.5-4.7"/><path d="M3.5 16.4l8.5 4.7 8.5-4.7"/></svg>Novas desde a última vez</h2><button id="news-all" type="button" class="link">Ver todas</button></div>
         <ol id="news-list" class="mini"></ol>
       </article>
 
-      <article class="card">
-        <h2>Histórico</h2>
+      <article class="card hist-card">
+        <i class="hist-deco" aria-hidden="true"><svg viewBox="0 0 90 40"><path d="M45 4l3 4h-6zM30 14h30l6 5H24zM34 19h22v4H34zM26 24h38l7 6H19zM31 30h28v10H31z" /></svg></i>
+        <h2><svg class="ic h-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v4h4"/><path d="M12 8v4.4l3 2"/></svg>Histórico</h2>
         <ol id="hist" class="hist"></ol>
         <p id="hist-empty" class="note">Nenhuma procura ainda.</p>
       </article>
 
-      <details class="card settings">
-        <summary><h2>Ferramentas</h2></summary>
+      <details class="card settings tools-card">
+        <summary><h2><svg class="ic h-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.8 4.3a4.6 4.6 0 0 0-5.4 6L4.2 15.5a2.1 2.1 0 0 0 3 3l5.2-5.2a4.6 4.6 0 0 0 6-5.4l-2.7 2.7-2.6-.5-.5-2.6z"/></svg>Ferramentas</h2></summary>
         <p id="cat-meta" class="note"></p>
         <div class="tools">
           <button id="cat-read" type="button" class="btn ghost small">Ler o catálogo de novo</button>
@@ -278,26 +299,11 @@
   </main>
 
   <nav class="bottom" aria-label="Telas">
-    <button type="button" data-tab="painel" aria-current="page">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13a8 8 0 0 1 16 0" /><path d="M12 13l4-4" /><circle cx="12" cy="13" r="1.6" /></svg>
-      <span>Painel</span>
-    </button>
-    <button type="button" data-tab="grupos">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="11" height="13" rx="2" /><rect x="10" y="4" width="11" height="13" rx="2" /></svg>
-      <span>Duplicadas</span><b id="tab-count" class="count" hidden></b>
-    </button>
-    <button type="button" data-tab="problemas">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4.5" /><circle cx="12" cy="17.3" r="0.6" /></svg>
-      <span>Problemas</span><b id="tab-prob" class="count" hidden></b>
-    </button>
-    <button type="button" data-tab="catalogo">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></svg>
-      <span>Catálogo</span>
-    </button>
-    <button type="button" data-tab="ajustes">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
-      <span>Ajustes</span>
-    </button>
+    <button type="button" data-tab="painel" aria-current="page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.8L12 4l8 6.8V20h-5.2v-5.6H9.2V20H4z"/></svg><span>Painel</span></button>
+    <button type="button" data-tab="grupos"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l8.5 4.7-8.5 4.7-8.5-4.7z"/><path d="M3.5 12.4l8.5 4.7 8.5-4.7"/><path d="M3.5 16.4l8.5 4.7 8.5-4.7"/></svg><span>Duplicadas</span><b id="tab-count" class="count" hidden></b></button>
+    <button type="button" data-tab="problemas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2l8.8 15.3H3.2z"/><path d="M12 10v4.4"/><circle cx="12" cy="17.1" r=".7" fill="currentColor"/></svg><span>Problemas</span><b id="tab-prob" class="count" hidden></b></button>
+    <button type="button" data-tab="catalogo"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5c2.6-1 5.6-1 9 1 3.4-2 6.4-2 9-1v13c-2.6-1-5.6-1-9 1-3.4-2-6.4-2-9-1z"/><path d="M12 6.5v13"/></svg><span>Catálogo</span></button>
+    <button type="button" data-tab="ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3l1.5 2.2 2.6-.6.7 2.6 2.5 1-.8 2.5L20 13l-2.2 1.5.4 2.7-2.7.3-1.1 2.5-2.4-1.1-2.4 1.1-1.1-2.5-2.7-.3.4-2.7L4 13l1.5-2.3-.8-2.5 2.5-1 .7-2.6 2.6.6z"/></svg><span>Ajustes</span></button>
   </nav>
 
   <div id="selbar" class="selbar" aria-hidden="true">
