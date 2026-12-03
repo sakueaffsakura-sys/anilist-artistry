@@ -273,6 +273,8 @@ public class EnvioService extends Service {
         @Override public void saveSpeed(long gap, long min, long minUntil) { store.saveSpeed(gap, min, minUntil); }
         @Override public Map<String, Object> loadReview() { return store.loadReview(); }
         @Override public void saveReview(Map<String, Object> review) { store.saveReview(review); }
+        @Override public Map<String, Object> loadPull() { return store.loadPull(); }
+        @Override public void savePull(Map<String, Object> pull) { store.savePull(pull); }
     };
 
     private void emitLocal(String type, Object... kv) {
@@ -395,6 +397,21 @@ public class EnvioService extends Service {
                 total = 0;
                 text = e.get("reason") + ". Continua sozinho quando der.";
                 break;
+            case "pull-probe":
+                workName = "Obras " + e.get("label");
+                done = 0;
+                total = 0;
+                text = "Procurando os formatos na MediocreScan (só desta vez)…";
+                break;
+            case "pull-progress":
+                workName = "Obras " + e.get("label");
+                done = 0;
+                total = 0;
+                text = num(e, "seen") + " olhada(s) · " + num(e, "queued") + " nova(s) na fila · " + num(e, "onSite") + " já no site";
+                break;
+            case "pull-start":
+            case "pull-done":
+                return;
             case "work-start": {
                 workName = String.valueOf(e.get("name"));
                 total = num(e, "total");

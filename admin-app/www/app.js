@@ -14,7 +14,8 @@
   let state = Object.assign({ site: DEFAULT_SITE, token: "", session: null, font: 17 }, load());
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
-  state.auto = Object.assign({ on: true, review: true, discover: true, requests: true, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10 }, state.auto || {});
+  // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
+  state.auto = Object.assign({ on: true, review: true, discover: true, requests: true, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
   // Ritmo: "cycle" (padrão: lote de 15 capítulos e pausa de 2 min) ou "safe" (1 pedido por minuto).
@@ -1095,6 +1096,15 @@
       case "auto-hold":
         clearInterval(countdown); autoInfo.hold = e.reason; setStatus(holdText(e.reason), true); renderAuto();
         break;
+      // Obras Shoujo e Shoujo 2: o automático lê as listas desses formatos e põe na fila as que não estão no site.
+      case "pull-probe":
+        autoInfo.pull = Object.assign(autoInfo.pull || {}, { label: e.label, probing: true });
+        if (!quiet) setStatus(`Procurando os formatos ${e.label} na MediocreScan…`);
+        renderAuto(); break;
+      case "pull-start": case "pull-progress": case "pull-done":
+        autoInfo.pull = { label: e.label || "Shoujo", seen: Number(e.seen) || 0, queued: Number(e.queued) || 0, onSite: Number(e.onSite) || 0, done: e.type === "pull-done", probing: false, at };
+        if (e.type === "pull-progress" && !quiet) setStatus(`Puxando as obras ${e.label}: ${Number(e.seen || 0).toLocaleString("pt-BR")} olhadas, ${Number(e.queued || 0).toLocaleString("pt-BR")} novas na fila.`);
+        renderAuto(); break;
       case "auto-plan":
         autoInfo = Object.assign(autoInfo, { queue: e.queue, updates: e.updates, works: e.works, added: e.added, idle: false, scanning: false, since: autoInfo.since || state.auto.since || null });
         if (typeof e.requests === "number") setRequestBadge(e.requests);
@@ -1248,7 +1258,8 @@
   // step: etapa do ciclo (fila, atualizada, conferencia, espera); pick: de onde veio a obra atual.
   // review: revisão das obras do site em andamento { done, total, news, added, queued }; lastReview: a última terminada.
   // wheel: obras abertas no rodízio { slots, max } (a escolhida vem primeiro, com focus); focus: obra escolhida.
-  let autoInfo = { idle: false, scanning: false, queue: null, updates: 0, works: 0, added: 0, since: null, pick: null, review: null, lastReview: null, wheel: null, focus: null };
+  // pull: obras Shoujo e Shoujo 2 puxadas da MediocreScan { label, seen, queued, onSite, done, probing }.
+  let autoInfo = { idle: false, scanning: false, queue: null, updates: 0, works: 0, added: 0, since: null, pick: null, review: null, lastReview: null, wheel: null, focus: null, pull: null };
   let workClock = null; // { id, at, done } para estimar quanto falta da obra atual
 
   /* Capítulos enviados por dia (contados neste celular), para "Hoje" e "7 dias". */
@@ -1396,6 +1407,10 @@
     if (on && !rv) {
       const parts = [`${(autoInfo.added || 0).toLocaleString("pt-BR")} capítulo(s) em ${autoInfo.works || 0} obra(s) desde que ligou.`];
       if (autoInfo.updates) parts.push(`${autoInfo.updates} obra(s) atualizada(s) esperando a vez.`);
+      const pl = autoInfo.pull;
+      if (pl && state.auto.pull !== false && !pl.probing && (pl.seen || pl.queued)) {
+        parts.push(`Obras ${pl.label}: ${pl.seen.toLocaleString("pt-BR")} olhadas${pl.done ? "" : " até agora"}, ${pl.queued.toLocaleString("pt-BR")} postas na fila${pl.onSite ? `, ${pl.onSite.toLocaleString("pt-BR")} já estavam no site` : ""}.`);
+      }
       const lr = autoInfo.lastReview;
       if (!rv && lr && lr.at) parts.push(typeof lr.checked === "number"
         ? `Última revisão às ${hhmm(lr.at)}: ${plural(lr.checked, "obra", "obras")}, ${lr.news ? `${lr.news} com capítulos novos (+${lr.added})` : "todas em dia"}.`
@@ -1454,7 +1469,7 @@
     autoInfo = { idle: false, scanning: false, queue: autoInfo.queue, updates: 0, works: 0, added: 0, since: state.auto.since, pick: null, wheel: null, focus: focus || null };
     const a = state.auto;
     const ok = await startNative({ type: "auto", review: a.review !== false, discover: a.discover, requests: a.requests, wifiOnly: a.wifiOnly, chargingOnly: a.chargingOnly, firstPass: a.firstPass,
-      works: a.works, perWork: a.perWork, focus: focus || null });
+      works: a.works, perWork: a.perWork, pull: a.pull !== false ? ["shoujo"] : [], focus: focus || null });
     if (!ok) { state.auto.on = false; save(); toast("O Android não deixou ligar o automático. Tente de novo."); }
     else { setStatus("Ligando…"); if (!silent) toast("Automático ligado. Pode minimizar o app."); }
     renderAuto();
