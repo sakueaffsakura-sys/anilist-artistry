@@ -82,6 +82,16 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   {slots: [{id, name, cover, got, total, later, focus}], max}, `wheel-lote` {batch, works, added, batchMs}; `work-done`
   traz `wheel`. Parar conta ao site o que falta de cada obra aberta (`closeAll`). A revisão continua antes (uma obra por
   vez).
+- **Obras Shoujo e Shoujo 2 inteiras (pedido do dono em 03/12):** com "Puxar todas as obras Shoujo e Shoujo 2"
+  (Ajustes, ligada por padrão; trabalho `{pull: ["shoujo"]}`, e trabalho guardado sem a opção também puxa), o automático
+  lê `/obras/atualizadas-recentes?formato=N&offset=…` desses formatos, 6 páginas de 30 a cada olhada (10 min), e põe
+  na fila do site (`enqueue`, de 50 em 50) as obras que não estão no site, na fila nem com falha (`check`). Os números
+  dos formatos não ficam fixos no app: vêm do `formt_id` das listas quando a API manda, senão o celular pergunta formato
+  por formato (1 a 40, uma vez por semana; lista vazia, misturada ou igual à lista sem filtro não conta) e guarda.
+  A varredura fica no celular (`EnvioStore` "pull") e continua de onde parou; terminada, repete a cada 24 h e, entre
+  uma e outra, a 1ª página de cada formato a cada 30 min pega as obras novas. Página que vem com outro formato
+  esquece o número e descobre de novo. "Shoujo 2" com espaço vai ao site como `Shoujo2` (`fixFormatName`), senão o
+  site gravaria como Comic. Eventos: `pull-probe`, `pull-start`, `pull-progress` {seen, queued, onSite}, `pull-done`.
 - **Obra escolhida ("Enviar agora"):** na obra (botão principal com o automático ligado) ou na fila (botão "Agora"), o
   diálogo escolhe quantos capítulos (Todos, 10, 30, 50 ou outro número) e chama `Estudio.focusJob({id, title,
   chapters})` → `requestFocus`. A obra passa na frente de tudo (revisão, rodízio, fila; uma obra em `sendWork` para no

@@ -25,6 +25,18 @@
   class Fatal extends Error {}
 
   const unwrap = (d) => (d && typeof d === "object" && !Array.isArray(d) && d.data && typeof d.data === "object" && !Array.isArray(d.data) ? d.data : d);
+  /** O site guarda o formato pelo nome (Shoujo2, Comic2): "Shoujo 2" com espaço viraria Comic. Igual ao EnvioEngine.fixFormatName. */
+  function fixFormatName(work) {
+    const w = unwrap(work);
+    if (!w || typeof w !== "object") return work;
+    const f = w.formato && typeof w.formato === "object" ? w.formato : null;
+    const name = f ? f.formt_nome : w.formt_nome;
+    if (typeof name !== "string" || !/\s/.test(name)) return work;
+    const k = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const fixed = k === "shoujo2" ? "Shoujo2" : k === "comic2" ? "Comic2" : null;
+    if (fixed) { if (f) f.formt_nome = fixed; else w.formt_nome = fixed; }
+    return work;
+  }
   function listOf(data) {
     const d = unwrap(data);
     if (Array.isArray(d)) return d;
@@ -308,7 +320,7 @@
         emit({ type: "work-done", id, name, added: 0, skipped: 0, note: "não encontrada na MediocreScan" });
         return { added: 0, skipped: 0, remaining: 0 };
       }
-      const w = await site({ action: "work", obraId: id, work, publish: true });
+      const w = await site({ action: "work", obraId: id, work: fixFormatName(work), publish: true });
       const pending = Array.isArray(w.pendingCapIds) ? w.pendingCapIds : [];
       const total = Number.isSafeInteger(w.remaining) ? w.remaining : pending.length;
       const entries = listEntries(work);
@@ -373,7 +385,7 @@
       try {
         const work = await mediocre("api", `/obras/${id}`);
         if (!work) throw new Fatal("Obra não encontrada na MediocreScan.");
-        const w = await site({ action: "work", obraId: id, work, publish: true });
+        const w = await site({ action: "work", obraId: id, work: fixFormatName(work), publish: true });
         const pending = new Set(Array.isArray(w.pendingCapIds) ? w.pendingCapIds : []);
         const entries = listEntries(work);
         const todo = capIds.filter((c) => pending.has(c));

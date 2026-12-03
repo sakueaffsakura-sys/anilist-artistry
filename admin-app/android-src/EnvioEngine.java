@@ -112,6 +112,31 @@ final class EnvioEngine {
     static final int AUTO_MAX_WORKS = 30;
     /** Obras abertas por volta (cada uma pede a lista de capítulos à API): o rodízio enche aos poucos, sem parar os lotes. */
     static final int WHEEL_OPEN_PER_ROUND = 5;
+
+    /*
+     * Formatos puxados inteiros (pedido do dono em 03/12: Shoujo e Shoujo 2). A lista
+     * /obras/atualizadas-recentes?formato=N&offset=… traz 30 obras por página; as que não estão no site nem na fila
+     * entram na fila (de 50 em 50). Os números dos formatos não são fixos aqui: o celular descobre (pelas listas ou
+     * perguntando formato por formato) e guarda.
+     */
+    /** Obras por página nas listas da MediocreScan. */
+    static final int PULL_PAGE = 30;
+    /** Páginas lidas a cada olhada do automático (a cada 10 min) enquanto a varredura não acaba. */
+    static final int PULL_PAGES_PER_SCAN = 6;
+    /** Depois de uma varredura completa, outra só depois disso; entre elas, a 1ª página de cada formato a cada 30 min. */
+    static final long PULL_SWEEP_EVERY_MS = 24 * 3600_000L;
+    /** Números de formato testados no máximo ao descobrir os formatos. */
+    static final int PULL_PROBE_MAX = 40;
+    /** Formatos seguidos sem obra (depois de achar algum) que encerram a descoberta. */
+    static final int PULL_PROBE_EMPTY_STOP = 6;
+    /** Os números dos formatos são conferidos de novo depois disso. */
+    static final long PULL_FORMATS_TTL_MS = 7 * 24 * 3600_000L;
+    /** Sem achar os formatos pedidos, tenta descobrir de novo depois disso. */
+    static final long PULL_PROBE_RETRY_MS = 6 * 3600_000L;
+    /** Páginas de um formato lidas no máximo numa varredura (12 mil obras). */
+    static final int PULL_MAX_PAGES = 400;
+    /** Obras por pedido "enqueue" ao site. */
+    static final int PULL_ENQUEUE_MAX = 50;
     private static final Pattern UUID =Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     private static final Pattern IP_BLOCK = Pattern.compile("ip\\s+bloquead|bloquead|blocked|banned", Pattern.CASE_INSENSITIVE);
 
@@ -175,6 +200,9 @@ final class EnvioEngine {
         /** Revisão das obras do site em andamento ou a última feita (para continuar depois de o app fechar). */
         default Map<String, Object> loadReview() { return null; }
         default void saveReview(Map<String, Object> review) { }
+        /** Formatos puxados inteiros: números dos formatos e a varredura (para continuar depois de o app fechar). */
+        default Map<String, Object> loadPull() { return null; }
+        default void savePull(Map<String, Object> pull) { }
     }
 
     /** Rede e bateria no momento. */
@@ -203,10 +231,24 @@ final class EnvioEngine {
         long focusId;
         String focusTitle;
         int focusChapters;
+        /**
+         * Formatos puxados inteiros: todas as obras desses formatos na MediocreScan que não estão no site entram na
+         * fila. Chaves comparadas com o começo do nome sem espaços ("shoujo" pega "Shoujo" e "Shoujo 2"). Padrão:
+         * shoujo (pedido do dono em 03/12); trabalho guardado sem a opção (APK antigo) também puxa.
+         */
+        final List<String> pull = new ArrayList<>(Collections.singletonList("shoujo"));
 
         static AutoOptions from(Map<String, Object> job) {
             AutoOptions o = new AutoOptions();
             if (job == null) return o;
+            if (job.containsKey("pull")) {
+                o.pull.clear();
+                List<Object> p = Json.arr(job.get("pull"));
+                if (p != null) for (Object v : p) {
+                    String k = formatKey(Json.str(v));
+                    if (!k.isEmpty() && !o.pull.contains(k) && o.pull.size() < 10) o.pull.add(k);
+                }
+            }
             if (job.get("works") != null) o.works = (int) Config.clamp(job.get("works"), 1, AUTO_MAX_WORKS, 1);
             if (job.get("perWork") != null) o.perWork = (int) Config.clamp(job.get("perWork"), 0, 1000, 0);
             Map<String, Object> f = Json.obj(job.get("focus"));
@@ -371,6 +413,61 @@ final class EnvioEngine {
         void remove(long id) {
             for (Iterator<WorkRef> it = left.iterator(); it.hasNext();) if (it.next().id == id) it.remove();
         }
+    }
+
+    /**
+     * Formatos puxados inteiros (pedido do dono em 03/12: Shoujo e Shoujo 2): os números dos formatos na MediocreScan
+     * (descobertos no celular) e a varredura em andamento ou a última (guardadas para continuar depois de fechar).
+     */
+    static final class Pull {
+        /** Número do formato na MediocreScan → nome dele (ex.: 7 → "Shoujo"). */
+        final Map<Long, String> formats = new LinkedHashMap<>();
+        long formatsAt;
+        /** Formatos pedidos quando a varredura começou (se mudar, começa outra). */
+        String key = "";
+        long startedAt, finishedAt, offset, lastFirst, pages, seen, queued, onSite;
+        int idx;
+        final List<Long> fmts = new ArrayList<>();
+
+        Map<String, Object> toMap() {
+            Map<String, Object> f = new LinkedHashMap<>();
+            for (Map.Entry<Long, String> e : formats.entrySet()) f.put(String.valueOf(e.getKey()), e.getValue());
+            return Json.map("formats", f, "formatsAt", formatsAt, "key", key, "startedAt", startedAt, "finishedAt", finishedAt,
+                "fmts", new ArrayList<Object>(fmts), "idx", idx, "offset", offset, "lastFirst", lastFirst, "pages", pages,
+                "seen", seen, "queued", queued, "onSite", onSite);
+        }
+
+        static Pull from(Map<String, Object> m) {
+            Pull p = new Pull();
+            if (m == null) return p;
+            Map<String, Object> f = Json.obj(m.get("formats"));
+            if (f != null) for (Map.Entry<String, Object> e : f.entrySet()) {
+                String name = Json.str(e.getValue());
+                try { if (name != null) p.formats.put(Long.parseLong(e.getKey()), name); } catch (NumberFormatException ignored) { /* ok */ }
+            }
+            p.formatsAt = count(m, "formatsAt");
+            String k = Json.str(m.get("key"));
+            p.key = k == null ? "" : k;
+            p.startedAt = count(m, "startedAt");
+            p.finishedAt = count(m, "finishedAt");
+            p.offset = count(m, "offset");
+            p.lastFirst = count(m, "lastFirst");
+            p.pages = count(m, "pages");
+            p.seen = count(m, "seen");
+            p.queued = count(m, "queued");
+            p.onSite = count(m, "onSite");
+            p.idx = (int) count(m, "idx");
+            p.fmts.addAll(longs(m.get("fmts")));
+            return p;
+        }
+    }
+
+    /** Uma página de um formato: obras na página, quantas já estavam no site/fila e quantas entraram na fila. */
+    private static final class PullPage {
+        int works, known, queued;
+        long first, total = -1;
+        /** Formato que mais aparece na página (null: a lista não diz; "": misturado). */
+        String format;
     }
 
     /** Obra aberta no rodízio (ou a escolhida): os capítulos desta vez e o que já foi. */
@@ -1143,6 +1240,7 @@ final class EnvioEngine {
             emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", Math.max(0, left - 1), "note", "não encontrada na MediocreScan");
             return out;
         }
+        fixFormatName(work);
         Map<String, Object> w = site(Json.map("action", "work", "obraId", id, "work", work, "publish", true));
         List<Long> pending = longs(w.get("pendingCapIds"));
         Long rem = Json.whole(w.get("remaining"));
@@ -1266,6 +1364,7 @@ final class EnvioEngine {
         try {
             Object work = mediocre(true, "/obras/" + id);
             if (work == null) throw new Fatal("Obra não encontrada na MediocreScan.");
+            fixFormatName(work);
             Map<String, Object> w = site(Json.map("action", "work", "obraId", id, "work", work, "publish", true));
             Set<Long> pending = new LinkedHashSet<>(longs(w.get("pendingCapIds")));
             Entries entries = listEntries(work);
@@ -1490,6 +1589,7 @@ final class EnvioEngine {
             Long id = workIdOf(o);
             if (id != null && !found.containsKey(id)) found.put(id, o);
         }
+        noteFormats(new ArrayList<>(found.values()));
         Set<Long> updated = new LinkedHashSet<>(found.keySet());
         if (discover) {
             for (Map<String, Object> o : listOf(mediocre(true, "/obras/adicionados-recentes"))) {
@@ -1552,6 +1652,338 @@ final class EnvioEngine {
             log("Listas da MediocreScan: " + news + " obra(s) do site com capítulos novos"
                 + (upToDate > 0 ? " (" + upToDate + " já em dia)" : "") + (discover ? ", " + queued + " obra(s) nova(s) na fila" : "") + ".");
         }
+    }
+
+    /* ---------- Formatos puxados inteiros (Shoujo e Shoujo 2) ---------- */
+
+    private Pull pull;
+
+    private Pull pullState() {
+        if (pull == null) {
+            try { pull = Pull.from(host.loadPull()); } catch (RuntimeException e) { pull = new Pull(); }
+        }
+        return pull;
+    }
+
+    private void savePull() {
+        try { host.savePull(pullState().toMap()); } catch (RuntimeException ignored) { /* guardar nunca para o envio */ }
+    }
+
+    /** Nome do formato comparável: minúsculas, sem acento, sem espaço nem pontuação ("Shoujo 2" → "shoujo2"). */
+    static String formatKey(String v) {
+        if (v == null) return "";
+        String s = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFD).replaceAll("[\\u0300-\\u036f]", "");
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "");
+    }
+
+    static boolean wantedFormat(String name, List<String> keys) {
+        String k = formatKey(name);
+        if (k.isEmpty()) return false;
+        for (String want : keys) if (k.startsWith(want)) return true;
+        return false;
+    }
+
+    /** Nome do formato de uma obra da lista ou da página da obra ({formato: {formt_nome}}, formt_nome ou texto). */
+    static String formatNameOf(Map<String, Object> o) {
+        if (o == null) return null;
+        Object f = o.get("formato");
+        Map<String, Object> fm = Json.obj(f);
+        String n = fm != null ? Json.str(fm.get("formt_nome")) : null;
+        if (n == null && fm != null) n = Json.str(fm.get("nome"));
+        if (n == null && fm != null) n = Json.str(fm.get("name"));
+        if (n == null) n = Json.str(o.get("formt_nome"));
+        if (n == null && f instanceof String) n = (String) f;
+        return n == null || n.trim().isEmpty() ? null : n.trim();
+    }
+
+    /** Número do formato, quando a obra traz ({formato: {formt_id}}, formt_id ou obr_formato_id). */
+    static Long formatIdOf(Map<String, Object> o) {
+        if (o == null) return null;
+        Map<String, Object> fm = Json.obj(o.get("formato"));
+        Long id = fm != null ? Json.whole(fm.get("formt_id")) : null;
+        if (id == null && fm != null) id = Json.whole(fm.get("id"));
+        if (id == null) id = Json.whole(o.get("formt_id"));
+        if (id == null) id = Json.whole(o.get("obr_formato_id"));
+        if (id == null) id = Json.whole(o.get("obr_formt_id"));
+        return id != null && id > 0 ? id : null;
+    }
+
+    /** Aprende os números dos formatos com o que as listas já trazem (sem pedido a mais). */
+    private void noteFormats(List<Map<String, Object>> works) {
+        Pull p = pullState();
+        boolean changed = false;
+        for (Map<String, Object> o : works) {
+            Long id = formatIdOf(o);
+            String name = formatNameOf(o);
+            if (id == null || name == null || name.equals(p.formats.get(id))) continue;
+            p.formats.put(id, name);
+            changed = true;
+        }
+        if (changed) savePull();
+    }
+
+    /**
+     * O site guarda o formato pelo nome (Comic, Comic2, Shoujo, Shoujo2…): "Shoujo 2" com espaço não bateria e a obra
+     * entraria como Comic. Troca só o nome do formato no que vai ao site; a obra da MediocreScan fica igual.
+     */
+    static void fixFormatName(Object work) {
+        Map<String, Object> w = Json.obj(unwrap(work));
+        if (w == null) return;
+        Map<String, Object> fm = Json.obj(w.get("formato"));
+        String name = fm != null ? Json.str(fm.get("formt_nome")) : Json.str(w.get("formt_nome"));
+        if (name == null || !name.matches(".*\\s.*")) return;
+        String k = formatKey(name);
+        String fixed = "shoujo2".equals(k) ? "Shoujo2" : "comic2".equals(k) ? "Comic2" : null;
+        if (fixed == null) return;
+        if (fm != null) fm.put("formt_nome", fixed);
+        else w.put("formt_nome", fixed);
+    }
+
+    /** Nome que mais aparece numa página de um formato (null se as obras não trazem o nome ou se vêm misturadas). */
+    private static String pageFormat(List<Map<String, Object>> works) {
+        Map<String, Integer> n = new HashMap<>();
+        Map<String, String> label = new HashMap<>();
+        int named = 0;
+        for (Map<String, Object> o : works) {
+            String name = formatNameOf(o);
+            if (name == null) continue;
+            named++;
+            String k = formatKey(name);
+            n.put(k, n.getOrDefault(k, 0) + 1);
+            label.putIfAbsent(k, name);
+        }
+        if (named == 0) return null;
+        for (Map.Entry<String, Integer> e : n.entrySet()) if (e.getValue() * 10 >= named * 8) return label.get(e.getKey());
+        return "";
+    }
+
+    private static long firstId(List<Map<String, Object>> works) {
+        for (Map<String, Object> o : works) { Long id = workIdOf(o); if (id != null) return id; }
+        return 0;
+    }
+
+    /** As 5 primeiras obras da lista (para ver se duas listas são a mesma). */
+    private static String idHead(List<Map<String, Object>> works) {
+        StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (Map<String, Object> o : works) {
+            Long id = workIdOf(o);
+            if (id == null) continue;
+            b.append(id).append(',');
+            if (++n >= 5) break;
+        }
+        return b.toString();
+    }
+
+    /** Total de obras que a lista diz ter (pagination.total e parecidos), ou -1. */
+    static long listTotal(Object raw) {
+        Map<String, Object> m = Json.obj(raw);
+        if (m == null) return -1;
+        for (String k : new String[] { "pagination", "paginacao", "meta" }) {
+            Map<String, Object> pg = Json.obj(m.get(k));
+            if (pg == null) continue;
+            for (String t : new String[] { "total", "totalItems", "total_items", "totalRegistros", "count" }) {
+                Long v = Json.whole(pg.get(t));
+                if (v != null && v >= 0) return v;
+            }
+        }
+        Long v = Json.whole(m.get("total"));
+        return v != null && v >= 0 ? v : -1;
+    }
+
+    private List<Long> pullTargets(List<String> keys) {
+        List<Long> out = new ArrayList<>();
+        for (Map.Entry<Long, String> e : pullState().formats.entrySet()) if (wantedFormat(e.getValue(), keys)) out.add(e.getKey());
+        Collections.sort(out);
+        return out;
+    }
+
+    private String pullLabel(List<String> keys) {
+        List<String> names = new ArrayList<>();
+        for (Long id : pullTargets(keys)) {
+            String n = pullState().formats.get(id);
+            if (n != null && !names.contains(n)) names.add(n);
+        }
+        if (names.isEmpty()) {
+            for (String k : keys) names.add(k.isEmpty() ? k : Character.toUpperCase(k.charAt(0)) + k.substring(1));
+        }
+        if (names.size() == 1) return names.get(0);
+        return String.join(", ", names.subList(0, names.size() - 1)) + " e " + names.get(names.size() - 1);
+    }
+
+    /**
+     * Descobre os números dos formatos: pede a 1ª página de /obras/atualizadas-recentes?formato=N para N = 1, 2, 3…
+     * e vê o formato das obras que vêm. Formato que não existe vem vazio, dá erro ou devolve a lista sem filtro (igual à
+     * lista normal): nos três casos não conta. Para depois de vários seguidos sem obra.
+     */
+    private void probeFormats(List<String> keys) throws Soft {
+        Pull p = pullState();
+        String label = pullLabel(keys);
+        log("Procurando os formatos " + label + " na MediocreScan (um pedido por formato, só desta vez).");
+        emit("pull-probe", "label", label);
+        List<Map<String, Object>> all = listOf(mediocre(true, "/obras/atualizadas-recentes"));
+        noteFormats(all);
+        String unfiltered = idHead(all);
+        int empty = 0;
+        boolean any = false;
+        for (long n = 1; n <= PULL_PROBE_MAX; n++) {
+            checkStop();
+            List<Map<String, Object>> works;
+            try { works = listOf(mediocre(true, "/obras/atualizadas-recentes?formato=" + n)); }
+            catch (Soft e) { works = new ArrayList<>(); }
+            noteFormats(works);
+            String name = works.isEmpty() ? "" : pageFormat(works);
+            // Vazia, misturada (o filtro foi ignorado) ou igual à lista sem filtro: esse número não é formato.
+            boolean none = works.isEmpty() || "".equals(name) || (name == null && !unfiltered.isEmpty() && unfiltered.equals(idHead(works)));
+            if (none) {
+                if (any && ++empty >= PULL_PROBE_EMPTY_STOP) break;
+                continue;
+            }
+            any = true;
+            empty = 0;
+            long first = firstId(works);
+            if (name == null && first > 0) {
+                // A lista não traz o nome do formato: a página da primeira obra traz.
+                Map<String, Object> wm = Json.obj(unwrap(mediocre(true, "/obras/" + first)));
+                name = formatNameOf(wm);
+            }
+            if (name != null && !name.isEmpty()) p.formats.put(n, name);
+        }
+        p.formatsAt = clock.now();
+        savePull();
+        List<String> found = new ArrayList<>();
+        for (Map.Entry<Long, String> e : p.formats.entrySet()) found.add(e.getValue() + " = " + e.getKey());
+        log("Formatos da MediocreScan: " + (found.isEmpty() ? "nenhum reconhecido" : String.join(", ", found)) + ".");
+    }
+
+    /** Lê uma página de um formato e põe na fila as obras que não estão no site nem na fila. */
+    private PullPage pullPage(long fmt, long offset, List<String> keys) throws Soft {
+        PullPage r = new PullPage();
+        Object raw = mediocre(true, "/obras/atualizadas-recentes?formato=" + fmt + (offset > 0 ? "&offset=" + offset : ""));
+        List<Map<String, Object>> works = listOf(raw);
+        noteFormats(works);
+        r.total = listTotal(raw);
+        r.first = firstId(works);
+        r.format = works.isEmpty() ? null : pageFormat(works);
+        // Número de formato errado (a MediocreScan mudou os números): não põe nada na fila.
+        if (r.format != null && !wantedFormat(r.format, keys)) return r;
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (Map<String, Object> o : works) {
+            Long id = workIdOf(o);
+            if (id != null) names.putIfAbsent(id, workNameOf(o));
+        }
+        r.works = names.size();
+        if (names.isEmpty()) return r;
+        List<Long> ids = new ArrayList<>(names.keySet());
+        Set<Long> known = new HashSet<>();
+        for (int i = 0; i < ids.size(); i += 100) {
+            Map<String, Object> c = site(Json.map("action", "check", "ids", new ArrayList<>(ids.subList(i, Math.min(ids.size(), i + 100)))));
+            known.addAll(longs(c.get("imported")));
+            known.addAll(longs(c.get("queued")));
+            known.addAll(longs(c.get("failed")));
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Long id : ids) {
+            if (known.contains(id)) { r.known++; continue; }
+            items.add(Json.map("obraId", id, "title", names.get(id)));
+        }
+        for (int i = 0; i < items.size(); i += PULL_ENQUEUE_MAX) {
+            site(Json.map("action", "enqueue", "items", new ArrayList<>(items.subList(i, Math.min(items.size(), i + PULL_ENQUEUE_MAX)))));
+        }
+        r.queued = items.size();
+        return r;
+    }
+
+    /**
+     * Um passo dos formatos puxados (a cada olhada do automático): descobre os números dos formatos se preciso, lê
+     * algumas páginas da varredura em andamento (que continua de onde parou depois de fechar o app) e, entre uma
+     * varredura e outra, a 1ª página de cada formato a cada 30 min (`full`) para pegar as obras novas.
+     */
+    private void pullStep(AutoOptions opts, boolean full) throws Soft {
+        if (opts.pull.isEmpty()) return;
+        inBatch = false;
+        Pull p = pullState();
+        long now = clock.now();
+        List<Long> targets = pullTargets(opts.pull);
+        // Números que as próprias listas trouxeram (formt_id) valem sem perguntar formato por formato.
+        if (p.formatsAt == 0 && !targets.isEmpty()) { p.formatsAt = now; savePull(); }
+        boolean stale = now - p.formatsAt > PULL_FORMATS_TTL_MS;
+        if (targets.isEmpty() ? now - p.formatsAt >= PULL_PROBE_RETRY_MS : stale && full) {
+            probeFormats(opts.pull);
+            targets = pullTargets(opts.pull);
+        }
+        String label = pullLabel(opts.pull);
+        if (targets.isEmpty()) {
+            if (full) log("Não achei os formatos " + label + " na MediocreScan. Procura de novo em 6 h.");
+            return;
+        }
+        String key = String.join(",", opts.pull);
+        boolean sweeping = p.startedAt > 0 && p.finishedAt == 0 && key.equals(p.key);
+        if (!sweeping && (!key.equals(p.key) || p.finishedAt == 0 || now - p.finishedAt >= PULL_SWEEP_EVERY_MS)) {
+            p.key = key;
+            p.fmts.clear();
+            p.fmts.addAll(targets);
+            p.idx = 0;
+            p.offset = 0;
+            p.lastFirst = 0;
+            p.pages = p.seen = p.queued = p.onSite = 0;
+            p.startedAt = now;
+            p.finishedAt = 0;
+            savePull();
+            sweeping = true;
+            log("Puxando todas as obras " + label + " da MediocreScan: as que não estão no site entram na fila (" + PULL_PAGES_PER_SCAN + " páginas a cada 10 min).");
+            emit("pull-start", "label", label);
+        }
+        if (sweeping) {
+            for (int budget = PULL_PAGES_PER_SCAN; budget > 0 && p.idx < p.fmts.size(); budget--) {
+                checkStop();
+                long fmt = p.fmts.get(p.idx);
+                PullPage r = pullPage(fmt, p.offset, opts.pull);
+                if (r.works > 0 && r.format != null && !wantedFormat(r.format, opts.pull)) {
+                    // O número não é mais desse formato: esquece e descobre de novo na próxima olhada.
+                    log("O formato " + fmt + " da MediocreScan agora traz " + (r.format.isEmpty() ? "obras misturadas" : r.format) + "; procurando os números de novo.");
+                    p.formats.remove(fmt);
+                    p.formatsAt = 1;
+                    p.idx++;
+                    p.offset = 0;
+                    p.lastFirst = 0;
+                    savePull();
+                    continue;
+                }
+                boolean repeated = r.first > 0 && r.first == p.lastFirst;
+                if (!repeated) {
+                    p.pages++;
+                    p.seen += r.works;
+                    p.queued += r.queued;
+                    p.onSite += r.known;
+                }
+                long next = p.offset + Math.max(r.works, 1);
+                boolean end = r.works == 0 || repeated || (r.total >= 0 && next >= r.total) || next / PULL_PAGE >= PULL_MAX_PAGES;
+                if (end) { p.idx++; p.offset = 0; p.lastFirst = 0; }
+                else { p.offset += r.works; p.lastFirst = r.first; }
+                savePull();
+                emit("pull-progress", "label", label, "format", p.formats.get(fmt), "formatIndex", Math.min(p.idx + 1, p.fmts.size()),
+                    "formats", p.fmts.size(), "pages", p.pages, "seen", p.seen, "queued", p.queued, "onSite", p.onSite,
+                    "total", r.total, "offset", p.offset);
+            }
+            if (p.idx >= p.fmts.size()) {
+                p.finishedAt = clock.now();
+                savePull();
+                log("Obras " + label + ": " + p.seen + " olhada(s) na MediocreScan, " + p.onSite + " já no site ou na fila e "
+                    + p.queued + " posta(s) na fila agora.");
+                emit("pull-done", "label", label, "seen", p.seen, "queued", p.queued, "onSite", p.onSite, "pages", p.pages);
+            }
+            return;
+        }
+        if (!full) return;
+        long q = 0;
+        for (Long fmt : targets) q += pullPage(fmt, 0, opts.pull).queued;
+        if (q > 0) {
+            p.queued += q;
+            savePull();
+            log("Obras " + label + ": " + q + " nova(s) na fila.");
+        }
+        emit("pull-done", "label", label, "seen", p.seen, "queued", p.queued, "onSite", p.onSite, "pages", p.pages, "quick", true);
     }
 
     /** Espera até `ms` (ou até o app pedir), avisando a tela de tempos em tempos. */
@@ -1773,6 +2205,7 @@ final class EnvioEngine {
             emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", 0, "note", "não encontrada na MediocreScan", "wheel", true);
             return null;
         }
+        fixFormatName(work);
         Map<String, Object> w = site(Json.map("action", "work", "obraId", id, "work", work, "publish", true));
         List<Long> pending = longs(w.get("pendingCapIds"));
         Long rem = Json.whole(w.get("remaining"));
@@ -2105,7 +2538,8 @@ final class EnvioEngine {
         log("Modo automático ligado: " + (opts.review ? "revisão das obras do site, " : "") + "fila do site"
             + (opts.works > 1 ? " (" + opts.works + " obras ao mesmo tempo" + (opts.perWork > 0 ? ", " + opts.perWork + " capítulos para cada uma por vez" : "") + ")"
                 : opts.firstPass > 0 ? " (obras novas primeiro com " + opts.firstPass + " capítulos)" : "")
-            + ", obras atualizadas" + (opts.discover ? ", obras novas" : "") + (opts.requests ? " e pedidos de leitores" : "")
+            + ", obras atualizadas" + (opts.discover ? ", obras novas" : "") + (opts.pull.isEmpty() ? "" : ", todas as obras " + pullLabel(opts.pull))
+            + (opts.requests ? " e pedidos de leitores" : "")
             + (opts.wifiOnly ? "; só no Wi-Fi" : "") + (opts.chargingOnly ? "; só carregando" : "") + ".");
         try {
             for (;;) {
@@ -2129,6 +2563,8 @@ final class EnvioEngine {
                         try { autoRequests(); } catch (Soft e) { log("Pedidos: " + e.getMessage()); }
                     }
                     try { scanLists(full && opts.discover, seen, updates); } catch (Soft e) { log("Listas da MediocreScan: " + e.getMessage()); }
+                    // Formatos puxados inteiros (Shoujo e Shoujo 2): algumas páginas por olhada, até acabar.
+                    try { pullStep(opts, full); } catch (Soft e) { log("Obras " + pullLabel(opts.pull) + ": " + e.getMessage()); }
                 }
                 // Revisão das obras do site: vem antes da fila (ao ligar, ao abrir o app e a cada 12 h).
                 maybeStartReview(opts);
