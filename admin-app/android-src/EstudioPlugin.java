@@ -110,6 +110,20 @@ public class EstudioPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Números dos formatos da MediocreScan que o automático descobriu (ex.: {"7": "Shoujo"}), para as abas da tela. */
+    @PluginMethod
+    public void formats(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            java.util.Map<String, Object> p = EnvioStore.get(getContext()).loadPull();
+            Object f = p == null ? null : p.get("formats");
+            r.put("formats", new JSObject(Json.stringify(f instanceof java.util.Map ? f : new java.util.LinkedHashMap<String, Object>())));
+        } catch (JSONException | RuntimeException e) {
+            r.put("formats", new JSObject());
+        }
+        call.resolve(r);
+    }
+
     /** Eventos desde `since` + estado (rodando, trabalho guardado, sessão renovada). */
     @PluginMethod
     public void events(PluginCall call) {
