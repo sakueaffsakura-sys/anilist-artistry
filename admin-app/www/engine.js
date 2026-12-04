@@ -210,11 +210,48 @@
 
     const P = root.BMParse;
     const browse = (path) => mediocre("api", path, false);
-    /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes. */
+    /*
+     * Formatos (Shoujo e Shoujo 2, pedido do dono em 03/12): o número de cada formato na MediocreScan vem do que o
+     * motor nativo já descobriu, do guardado na tela ou, sem nenhum, perguntando formato por formato (1 a 40).
+     */
+    const fmtKey = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    let formatMap = null;
+    async function formatId(key) {
+      const F = deps.formats || {};
+      const find = (m) => { for (const [id, name] of Object.entries(m || {})) if (fmtKey(name) === key) return Number(id); return null; };
+      if (!formatMap) { try { formatMap = F.load ? F.load() || {} : {}; } catch (_) { formatMap = {}; } }
+      let id = find(formatMap);
+      if (id) return id;
+      try { const n = F.native ? await F.native() : null; if (n && find(n)) { formatMap = Object.assign({}, formatMap, n); if (F.save) F.save(formatMap); return find(n); } } catch (_) { /* sem motor nativo */ }
+      emit({ type: "formats-probe" });
+      const head = (ws) => ws.slice(0, 5).map((w) => w.id).join(",");
+      const all = head(P.parseWorks(await browse("/obras/atualizadas-recentes")));
+      let empty = 0, any = false;
+      for (let n = 1; n <= 40; n++) {
+        let ws = [];
+        try { ws = P.parseWorks(await browse(`/obras/atualizadas-recentes?formato=${n}`)); } catch (e) { if (e instanceof Fatal) throw e; ws = []; }
+        const names = ws.map((w) => w.format).filter(Boolean), counts = {};
+        names.forEach((x) => { counts[fmtKey(x)] = (counts[fmtKey(x)] || 0) + 1; });
+        const top = Object.keys(counts).find((k) => counts[k] * 10 >= names.length * 8);
+        if (!ws.length || (names.length && !top) || (!names.length && head(ws) === all)) { if (any && ++empty >= 6) break; continue; }
+        any = true; empty = 0;
+        if (top) formatMap[n] = names.find((x) => fmtKey(x) === top);
+        if (top === key) break;
+      }
+      if (F.save) F.save(formatMap);
+      id = find(formatMap);
+      if (!id) throw new Error("Não achei esse formato na MediocreScan.");
+      return id;
+    }
+
+    /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes | shoujo | shoujo2. */
     async function list(kind, page) {
       const off = (size) => (page > 1 ? `offset=${(page - 1) * size}` : "");
       let raw;
-      if (kind === "inicio") {
+      if (kind === "shoujo" || kind === "shoujo2") {
+        const q = off(30), f = await formatId(kind);
+        raw = await browse(`/obras/atualizadas-recentes?formato=${f}${q ? `&${q}` : ""}`);
+      } else if (kind === "inicio") {
         try { raw = await browse("/obras/home"); }
         catch (e) { if (!/400/.test(e.message)) throw e; raw = await browse("/obras/home?formato=1"); }
       } else if (kind === "ia") raw = await browse("/obras/atualizadas-recentes-ia");

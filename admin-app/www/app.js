@@ -100,6 +100,12 @@
       refresh: refreshSession,
       moved: (origin) => { state.site = origin; save(); $("site-url").value = origin; if (state.session) $("who").textContent = whoText(); },
     },
+    // Números dos formatos (Shoujo, Shoujo 2): guardados na tela; o motor nativo também descobre e guarda os dele.
+    formats: {
+      load: () => { try { return JSON.parse(localStorage.getItem("bm-estudio-formatos") || "null"); } catch (_) { return null; } },
+      save: (v) => { try { localStorage.setItem("bm-estudio-formatos", JSON.stringify(v)); } catch (_) { /* ok */ } },
+      native: async () => { if (!Native || typeof Native.formats !== "function") return null; const r = await Native.formats(); return r && r.formats ? r.formats : null; },
+    },
     onEvent: onEngineEvent,
   });
 
@@ -275,7 +281,7 @@
 
   /* ---------- rotas (# para o botão voltar do Android funcionar) ---------- */
   const TABS = { explorar: "Explorar", buscar: "Buscar", fila: "Fila do site" };
-  const CHIPS = { explorar: [["destaques", "Destaques"], ["atualizadas", "Atualizadas"], ["novas", "Novas"], ["ia", "Com IA"], ["recomendacoes", "Para você"], ["listas", "Listas"], ["leitura", "Leitura"]] };
+  const CHIPS = { explorar: [["destaques", "Destaques"], ["atualizadas", "Atualizadas"], ["novas", "Novas"], ["ia", "Com IA"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["recomendacoes", "Para você"], ["listas", "Listas"], ["leitura", "Leitura"]] };
   let chip = { explorar: "destaques" };
   let current = { tab: "painel" };
   window.addEventListener("hashchange", route);
@@ -351,7 +357,7 @@
       } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
       else {
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
-        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas";
+        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || kind === "shoujo" || kind === "shoujo2";
       }
       const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
       rows = rows.concat(fresh);

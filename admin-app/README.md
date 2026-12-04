@@ -114,7 +114,8 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   por dia com filtros (enviados, avisos, pedidos) e o resumo de hoje. "Enviadas hoje" no Painel mostra as capas
   (registros em `bm-estudio-envios`) e o ritmo em capítulos por hora. A fila mostra o total real (`queueTotal`) e
   quantos capítulos faltam nas obras já começadas.
-- **Abas:** Painel, Explorar (Destaques, Atualizadas, Novas, Com IA, Para você, Listas, Leitura da MediocreScan),
+- **Abas:** Painel, Explorar (Destaques, Atualizadas, Novas, Com IA, Shoujo, Shoujo 2, Para você, Listas, Leitura da MediocreScan;
+  Shoujo e Shoujo 2 usam o número do formato descoberto pelo automático — plugin `formats` — ou perguntam formato por formato),
   Buscar, Fila e No site. Pedidos dos leitores e configurações ficam no topo.
 
 ## Como o APK é gerado
