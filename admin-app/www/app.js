@@ -269,8 +269,15 @@
   };
 
   /* ---------- status no site ---------- */
-  const marks = { imported: new Set(), queued: new Set() };
+  // latest: último capítulo que o site tem de cada obra (para as abas de formato mostrarem só o que falta).
+  const marks = { imported: new Set(), queued: new Set(), latest: new Map() };
   const statusOf = (id) => (marks.queued.has(id) ? "queue" : marks.imported.has(id) ? "ok" : "new");
+  const lastCap = (w) => w.chapters.reduce((m, c) => (Number.isFinite(c.numberValue) && c.numberValue > m ? c.numberValue : m), -1);
+  /** Obra no site com capítulo na MediocreScan depois do último do site. */
+  const hasNewCaps = (w) => { const ours = marks.latest.get(w.id), theirs = lastCap(w); return statusOf(w.id) === "ok" && ours !== undefined && theirs >= 0 && theirs > ours; };
+  /** Abas de formato (05/12, pedido do dono): só obras ainda não publicadas ou com capítulo novo. */
+  const worthShowing = (w) => statusOf(w.id) !== "ok" || hasNewCaps(w);
+  let scanned = 0;
   async function refreshMarks(ids) {
     const want = ids.filter((id) => Number.isSafeInteger(id) && id > 0);
     if (!want.length) return;
@@ -278,6 +285,7 @@
       const st = await engine.status(want);
       want.forEach((id) => { marks.imported.delete(id); marks.queued.delete(id); });
       st.imported.forEach((id) => marks.imported.add(id)); st.queued.forEach((id) => marks.queued.add(id));
+      if (st.latest) st.latest.forEach((n, id) => marks.latest.set(id, n));
     } catch (_) { /* status é extra; a lista funciona sem ele */ }
   }
 
@@ -359,9 +367,28 @@
       } else if (tab === "explorar" && chip.explorar === "leitura") {
         const r = await engine.reading(); lastRaw = r.raw; return renderReading(r.chapters);
       } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
+      else if (tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
+        // Lê páginas até achar umas obras que faltam (no máximo 4 por toque) e mostra só essas.
+        if (page === 1) scanned = 0;
+        let found = [], last = [];
+        for (let i = 0; i < 4; i++) {
+          const r = await engine.list(chip.explorar, page); lastRaw = r.raw; last = r.works; scanned += last.length;
+          await refreshMarks(last.map((w) => w.id));
+          found = found.concat(last.filter((w) => worthShowing(w) && !rows.some((x) => x.id === w.id) && !found.some((x) => x.id === w.id)));
+          if (last.length < 30 || found.length >= 9) break;
+          page++;
+          $("list-meta").textContent = `Procurando obras que faltam… ${scanned.toLocaleString("pt-BR")} olhadas`;
+        }
+        rows = rows.concat(found);
+        found.forEach((w) => $("grid").append(card(w)));
+        $("more").hidden = last.length < 30;
+        if (!rows.length) $("list-meta").textContent = `${scanned.toLocaleString("pt-BR")} olhadas`;
+        if (!rows.length) empty(last.length < 30 ? "Tudo deste formato já está no site e em dia." : "Nada faltando por aqui ainda. Toque em Carregar mais para olhar mais obras.");
+        return;
+      }
       else {
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
-        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || FORMAT_CHIPS.includes(kind);
+        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas";
       }
       const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
       rows = rows.concat(fresh);
@@ -375,7 +402,8 @@
   function card(w) {
     const s = statusOf(w.id);
     const cover = el("div", { className: "cover" }, w.cover ? el("img", { src: w.cover, alt: "", loading: "lazy" }) : null);
-    if (s !== "new") cover.append(el("span", { className: `mark ${s}`, textContent: s === "ok" ? "✓" : "Fila", title: s === "ok" ? "Publicada no site" : "Na fila do site" }));
+    if (hasNewCaps(w)) cover.append(el("span", { className: "mark news", textContent: `+${Math.round(lastCap(w) - marks.latest.get(w.id)).toLocaleString("pt-BR")} cap.`, title: "Tem capítulo novo na MediocreScan" }));
+    else if (s !== "new") cover.append(el("span", { className: `mark ${s}`, textContent: s === "ok" ? "✓" : "Fila", title: s === "ok" ? "Publicada no site" : "Na fila do site" }));
     const flags = [w.isAi ? "IA" : null, w.isOfficial ? "Oficial" : null, w.isNovel ? "Novel" : null].filter(Boolean);
     if (flags.length) cover.append(el("div", { className: "flags" }, ...flags.map((f) => el("span", { className: "flag", textContent: f }))));
     rememberCover(w.id, w.cover);
@@ -470,6 +498,11 @@
   function updateMeta() {
     // A fila do site escreve o próprio resumo (renderQueue).
     if (!rows.length || current.tab === "fila" || (current.tab === "explorar" && (chip.explorar === "listas" || chip.explorar === "leitura"))) return;
+    if (current.tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
+      const upd = rows.filter(hasNewCaps).length;
+      $("list-meta").textContent = `${rows.length - upd} não publicadas · ${upd} com capítulo novo · ${scanned.toLocaleString("pt-BR")} olhadas`;
+      return;
+    }
     const pub = rows.filter((w) => statusOf(w.id) === "ok").length;
     $("list-meta").textContent = `${rows.length} obras · ${pub} publicadas · ${rows.length - pub} para enviar`;
   }
