@@ -91,9 +91,72 @@ final class EnvioStore {
         else if ("work-start".equals(type) || "chapters-start".equals(type) || "run-start".equals(type)) { lastStart = line; lastProgress = null; lastStatus = null; }
         else if ("progress".equals(type)) lastProgress = line;
         else if (isStatus(type)) lastStatus = line;
+        if ("sent".equals(type)) countSent(event, at);
         writeLine(line);
         prefs.edit().putLong("seq", seq).putLong("beat", at).apply();
         return line;
+    }
+
+    /*
+     * Contagem do que foi enviado (06/12, pedido do dono: "às vezes já enviou todos os capítulos mas aparece 0"):
+     * a tela contava pelos eventos, mas o serviço guarda só os 600 últimos; com o app fechado por horas, os
+     * "obra pronta" antigos sumiam antes de a tela ler e "Hoje" e "Enviadas hoje" ficavam em 0. Agora o próprio
+     * serviço soma por dia e guarda a lista das obras enviadas, e a tela mostra isso.
+     */
+    private static final int KEEP_DAYS = 14, KEEP_SENT = 300;
+
+    private static String dayKey(long at) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(at);
+        return String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
+    private void countSent(Map<String, Object> e, long at) {
+        long added = 0;
+        Object a = e.get("added");
+        if (a instanceof Number) added = ((Number) a).longValue();
+        if (added <= 0) return;
+        Map<String, Object> st = loadStats();
+        Map<String, Object> days = Json.obj(st.get("days"));
+        if (days == null) days = new LinkedHashMap<>();
+        String k = dayKey(at);
+        Map<String, Object> d = Json.obj(days.get(k));
+        if (d == null) d = new LinkedHashMap<>();
+        long caps = d.get("caps") instanceof Number ? ((Number) d.get("caps")).longValue() : 0;
+        long works = d.get("works") instanceof Number ? ((Number) d.get("works")).longValue() : 0;
+        java.util.List<Object> old = Json.arr(st.get("sent"));
+        java.util.List<Object> sent = old == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(old);
+        // Mesma obra de novo no mesmo dia: soma na linha dela (uma obra conta uma vez por dia em "obras").
+        Map<String, Object> same = null;
+        for (Object o : sent) {
+            Map<String, Object> x = Json.obj(o);
+            if (x != null && String.valueOf(x.get("id")).equals(String.valueOf(e.get("id"))) && x.get("at") instanceof Number
+                && dayKey(((Number) x.get("at")).longValue()).equals(k)) { same = x; break; }
+        }
+        d.put("caps", caps + added);
+        d.put("works", same == null ? works + 1 : works);
+        days.put(k, d);
+        java.util.List<String> keys = new java.util.ArrayList<>(days.keySet());
+        java.util.Collections.sort(keys);
+        for (int i = 0; i < keys.size() - KEEP_DAYS; i++) days.remove(keys.get(i));
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("at", at);
+        r.put("id", e.get("id"));
+        r.put("name", e.get("name"));
+        long before = same != null && same.get("added") instanceof Number ? ((Number) same.get("added")).longValue() : 0;
+        r.put("added", before + added);
+        if (same != null) sent.remove(same);
+        sent.add(0, r);
+        while (sent.size() > KEEP_SENT) sent.remove(sent.size() - 1);
+        st.put("days", days);
+        st.put("sent", sent);
+        prefs.edit().putString("stats", Json.stringify(st)).apply();
+    }
+
+    synchronized Map<String, Object> loadStats() {
+        Map<String, Object> m = null;
+        try { m = Json.obj(Json.parse(prefs.getString("stats", "null"))); } catch (Json.ParseError ignored) { /* começa do zero */ }
+        return m == null ? new LinkedHashMap<>() : m;
     }
 
     private static boolean isStatus(String type) {
@@ -139,6 +202,7 @@ final class EnvioStore {
         b.append(",\"job\":").append(job == null ? "null" : job);
         String session = prefs.getString("session", null);
         b.append(",\"session\":").append(session == null ? "null" : session);
+        b.append(",\"stats\":").append(Json.stringify(loadStats()));
         b.append(",\"events\":[");
         boolean first = true;
         for (Iterator<String> it = recent.iterator(); it.hasNext(); ) {

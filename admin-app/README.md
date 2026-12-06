@@ -82,6 +82,11 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   {slots: [{id, name, cover, got, total, later, focus}], max}, `wheel-lote` {batch, works, added, batchMs}; `work-done`
   traz `wheel`. Parar conta ao site o que falta de cada obra aberta (`closeAll`). A revisão continua antes (uma obra por
   vez).
+- **Contagem do que foi enviado (06/12):** "Hoje", "7 dias" e "Enviadas hoje" vêm da conta do próprio serviço
+  (`EnvioStore` "stats": por dia e lista das obras), somada a cada evento `sent` que o motor emite logo depois de cada
+  resposta do site com capítulos salvos. Antes a tela contava pelos `work-done` que lia dos eventos guardados (só os
+  600 últimos): com o app fechado por horas eles se perdiam e aparecia 0 mesmo com tudo enviado; e uma obra cortada
+  no meio da vez (Android encerrou) não contava nada. A tela só soma por conta própria o que ela mesma enviou.
 - **Formato sem nome (06/12, Shoujo 2):** a MediocreScan devolve obras para números que não têm um nome único
   (as obras vêm com nomes de formato misturados). A procura da tela guarda o que veio em cada número (`__why`) e,
   sem achar o formato pelo nome, mostra "Ver o número N" para cada número com obras; o dono confere as obras e
