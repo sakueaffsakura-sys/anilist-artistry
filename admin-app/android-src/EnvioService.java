@@ -275,6 +275,7 @@ public class EnvioService extends Service {
         @Override public void saveReview(Map<String, Object> review) { store.saveReview(review); }
         @Override public Map<String, Object> loadPull() { return store.loadPull(); }
         @Override public void savePull(Map<String, Object> pull) { store.savePull(pull); }
+        @Override public Map<String, Object> loadUserFormats() { return store.loadUserFormats(); }
     };
 
     private void emitLocal(String type, Object... kv) {

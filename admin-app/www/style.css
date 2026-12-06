@@ -443,3 +443,7 @@ select { min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px sol
 .cycle-box input { min-height: 44px; font: 700 17px/1 var(--display); font-variant-numeric: tabular-nums; }
 .cycle-box .link { grid-column: 1 / -1; justify-self: start; padding: 2px 0; }
 .q-acts { display: flex; flex-direction: column; gap: 6px; }
+
+/* Escolher o número de um formato que a MediocreScan não nomeia (06/12). */
+.fmt-pick { display: grid; gap: 8px; margin: 8px 0 12px; }
+.fmt-pick .row { display: flex; gap: 8px; flex-wrap: wrap; }

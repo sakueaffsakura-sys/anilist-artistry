@@ -107,6 +107,8 @@
       load: () => { try { return JSON.parse(localStorage.getItem("bm-estudio-formatos") || "null"); } catch (_) { return null; } },
       save: (v) => { try { localStorage.setItem("bm-estudio-formatos", JSON.stringify(v)); } catch (_) { /* ok */ } },
       native: async () => { if (!Native || typeof Native.formats !== "function") return null; const r = await Native.formats(); return r && r.formats ? r.formats : null; },
+      // O automático também passa a usar o número que o dono confirmou (ele puxa as obras desse formato).
+      setNative: async (id, name) => { if (Native && typeof Native.setFormat === "function") await Native.setFormat({ id, name }); },
     },
     onEvent: onEngineEvent,
   });
@@ -278,6 +280,28 @@
   /** Abas de formato (05/12, pedido do dono): só obras ainda não publicadas ou com capítulo novo. */
   const worthShowing = (w) => statusOf(w.id) !== "ok" || hasNewCaps(w);
   let scanned = 0;
+  // Número de formato que o dono está conferindo ("é este o Shoujo 2?"): { key, label, id }.
+  let pickView = null;
+  const chipLabel = (k) => (CHIPS.explorar.find((c) => c[0] === k) || [k, k])[1];
+  /** Formato não achado pelo nome: botões para ver cada número com obras e dizer qual é. */
+  function showPick(cands) {
+    const box = el("div", { className: "fmt-pick" },
+      el("p", { className: "muted small", textContent: `Toque num número para ver as obras dele. Se forem ${chipLabel(chip.explorar)}, confirme e a aba passa a usar esse número.` }));
+    cands.forEach((c) => {
+      const b = el("button", { type: "button", className: "btn ghost wide", textContent: `Ver o número ${c.id} · ${c.why}` });
+      b.onclick = () => { pickView = { key: chip.explorar, label: chipLabel(chip.explorar), id: c.id }; page = 1; rows = []; clearList(); loadPage(); };
+      box.append(b);
+    });
+    $("list-empty").after(box);
+  }
+  function pickBar() {
+    const p = pickView;
+    const yes = el("button", { type: "button", className: "btn primary", textContent: `Sim, é ${p.label}` });
+    const no = el("button", { type: "button", className: "btn ghost", textContent: "Voltar" });
+    yes.onclick = () => { engine.setFormatName(p.id, p.label); pickView = null; toast(`${p.label} = número ${p.id}. Guardado.`); page = 1; rows = []; clearList(); loadPage(); };
+    no.onclick = () => { pickView = null; page = 1; rows = []; clearList(); loadPage(); };
+    return el("div", { className: "fmt-pick" }, el("p", { className: "small", textContent: `Obras do número ${p.id} da MediocreScan. Este é o formato ${p.label}?` }), el("div", { className: "row" }, yes, no));
+  }
   async function refreshMarks(ids) {
     const want = ids.filter((id) => Number.isSafeInteger(id) && id > 0);
     if (!want.length) return;
@@ -339,7 +363,7 @@
     if (chips) chips.forEach(([k, label]) => {
       const b = el("button", { type: "button", textContent: label });
       b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(chip[tab] === k));
-      b.onclick = () => { chip[tab] = k; openTab(tab); };
+      b.onclick = () => { chip[tab] = k; pickView = null; openTab(tab); };
       $("chips").append(b);
     });
     $("form-search").hidden = tab !== "buscar";
@@ -347,7 +371,7 @@
     if (tab === "buscar" && !query) { empty("Digite o nome da obra ou o número do ID."); updateSendAll(); return; }
     loadPage();
   }
-  function clearList() { $("grid").innerHTML = ""; $("groups").innerHTML = ""; $("list-meta").textContent = ""; $("more").hidden = true; $("list-empty").hidden = true; }
+  function clearList() { document.querySelectorAll(".fmt-pick").forEach((x) => x.remove()); $("grid").innerHTML = ""; $("groups").innerHTML = ""; $("list-meta").textContent = ""; $("more").hidden = true; $("list-empty").hidden = true; }
   function empty(text) { const e = $("list-empty"); e.textContent = text; e.hidden = false; }
   $("form-search").onsubmit = (e) => { e.preventDefault(); query = $("search").value.trim(); if (query.length < 1) return; page = 1; rows = []; clearList(); loadPage(); };
   $("more").onclick = () => { page++; loadPage(); };
@@ -367,6 +391,10 @@
       } else if (tab === "explorar" && chip.explorar === "leitura") {
         const r = await engine.reading(); lastRaw = r.raw; return renderReading(r.chapters);
       } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
+      else if (tab === "explorar" && pickView && pickView.key === chip.explorar) {
+        if (page === 1) $("grid").before(pickBar());
+        const r = await engine.list(`fmt:${pickView.id}`, page); lastRaw = r.raw; works = r.works; pageable = true;
+      }
       else if (tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
         // Lê páginas até achar umas obras que faltam (no máximo 4 por toque) e mostra só essas.
         if (page === 1) scanned = 0;
@@ -396,7 +424,10 @@
       fresh.forEach((w) => $("grid").append(card(w)));
       $("more").hidden = !pageable || works.length === 0;
       if (!rows.length) empty(tab === "fila" ? "A fila do site está vazia." : "Nenhuma obra encontrada.");
-    } catch (e) { if (!rows.length) empty(e.message); else toast(e.message); }
+    } catch (e) {
+      if (!rows.length) { empty(e.message); if (e.candidates && e.candidates.length && tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) showPick(e.candidates); }
+      else toast(e.message);
+    }
     finally { loading = false; updateMeta(); updateSendAll(); }
   }
   function card(w) {
