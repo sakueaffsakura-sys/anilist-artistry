@@ -167,6 +167,8 @@
     }
     if (e.type === "run-start" || e.type === "chapters-start") { nativeRunning = true; jobType = e.type === "chapters-start" ? "chapters" : e.auto ? "auto" : "works"; showRunning(); }
     onEngineEvent(e);
+    // O serviço soma o que enviou (não depende dos eventos guardados): a tela busca a conta nova.
+    if (e.type === "sent" && Number(e.added) > 0) { clearTimeout(statsTimer); statsTimer = setTimeout(() => syncNative(), 1500); }
     if (TERMINAL.has(e.type)) {
       nativeRunning = false;
       const w = nativeWaiters; nativeWaiters = []; w.forEach((f) => f(e));
@@ -185,6 +187,7 @@
         const r = await Native.events({ since: lastSeq });
         if (typeof r.seq === "number" && r.seq < lastSeq) { lastSeq = 0; } // dados do app apagados: recomeça a contagem
         if (r.session) adoptSession(r.session);
+        if (r.stats && typeof r.stats === "object") { nativeStats = r.stats; renderDays(); if (!$("view-panel").hidden) renderSentToday(); }
         const fresh = (r.events || []).filter((e) => e && e.seq > lastSeq).sort((a, b) => a.seq - b.seq);
         if (fresh.length) fresh.forEach(handleNative);
         else if (r.running) (r.snapshot || []).forEach((e) => onEngineEvent(Object.assign({}, e, { silent: true })));
@@ -1280,13 +1283,13 @@
         if (work && work.id === e.id) { capState[e.capId] = e.state; renderChapters(); }
         break;
       case "chapters-done":
-        if (!quiet) { addToday(e.added, at); addRecord({ id: e.id, name: e.name, added: e.added }, at); }
+        if (!quiet && typeof e.seq !== "number") { addToday(e.added, at); addRecord({ id: e.id, name: e.name, added: e.added }, at); }
         finishRun(`${e.name}: +${e.added} capítulo(s)${e.already ? `, ${e.already} já estavam no site` : ""}${e.skipped ? `, ${e.skipped} sem conteúdo` : ""}.`, false, quiet, at);
         break;
       case "work-done":
         queueLeft = typeof e.left === "number" ? e.left : Math.max(0, queueLeft - 1); marks.imported.add(e.id); marks.queued.delete(e.id); repaint();
         // No automático, obra conferida sem capítulo novo não conta em "Hoje" nem em "Enviadas hoje".
-        sendingId = null; if (!quiet && (Number(e.added) > 0 || !autoRunning())) { addToday(e.added, at); addRecord(e, at); }
+        sendingId = null; if (!quiet && typeof e.seq !== "number" && Number(e.added) > 0) { addToday(e.added, at); addRecord(e, at); }
         if (autoRunning() && !$("view-panel").hidden && !autoInfo.review) renderPanelQueue();
         const quietDone = (autoInfo.review && !Number(e.added) && !e.note && !e.skipped) || (e.wheel && !Number(e.added) && (e.note === "em dia" || !e.note));
         if (!quietDone) note2(`${e.name}: ${e.note && !Number(e.added) ? e.note : `+${e.added} capítulo(s)${e.skipped ? `, ${e.skipped} sem conteúdo` : ""}${e.later ? e.wheel ? `; faltam ${e.later}, na próxima vez dela` : `; faltam ${e.later}, que vêm depois das outras obras novas` : ""}`}.`);
@@ -1341,7 +1344,11 @@
   let autoInfo = { idle: false, scanning: false, queue: null, updates: 0, works: 0, added: 0, since: null, pick: null, review: null, lastReview: null, wheel: null, focus: null, pull: null };
   let workClock = null; // { id, at, done } para estimar quanto falta da obra atual
 
-  /* Capítulos enviados por dia (contados neste celular), para "Hoje" e "7 dias". */
+  /*
+   * Capítulos enviados por dia, para "Hoje" e "7 dias". 06/12: o que o serviço (segundo plano) enviou vem da conta
+   * dele (nativeStats, que não se perde com o app fechado); a tela só soma o que ela mesma enviou (sem o serviço).
+   */
+  let nativeStats = null, statsTimer = null;
   const DAYS_KEY = "bm-estudio-dias";
   const dayKey = (t) => { const d = new Date(t || Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   function days() {
@@ -1352,10 +1359,21 @@
       const old = JSON.parse(localStorage.getItem("bm-estudio-hoje") || "null");
       if (old && old.d === new Date().toLocaleDateString("pt-BR") && !v[dayKey()]) v[dayKey()] = { caps: old.caps || 0, works: old.works || 0 };
     } catch (_) { /* ok */ }
+    const nd = nativeStats && nativeStats.days;
+    if (nd && typeof nd === "object") {
+      const out = {};
+      new Set([...Object.keys(v), ...Object.keys(nd)]).forEach((k) => {
+        const a = v[k] || {}, b = nd[k] || {};
+        out[k] = { caps: (Number(a.caps) || 0) + (Number(b.caps) || 0), works: (Number(a.works) || 0) + (Number(b.works) || 0) };
+      });
+      return out;
+    }
     return v;
   }
+  /** Só o que a tela enviou sozinha (sem o serviço), para não somar duas vezes com a conta do serviço. */
+  function localDays() { try { return JSON.parse(localStorage.getItem(DAYS_KEY) || "{}") || {}; } catch (_) { return {}; } }
   function addToday(added, at) {
-    const k = dayKey(at), v = days();
+    const k = dayKey(at), v = localDays();
     const d = v[k] || { caps: 0, works: 0 };
     d.caps += Number(added) || 0; d.works += 1; v[k] = d;
     // Guarda só as duas últimas semanas.
@@ -1377,10 +1395,17 @@
   }
   /* Obras enviadas (com capa e capítulos), para "Enviadas hoje" e o ritmo por hora. */
   const SENT_KEY = "bm-estudio-envios";
-  function records() { try { return JSON.parse(localStorage.getItem(SENT_KEY) || "[]") || []; } catch (_) { return []; } }
+  function localRecords() { try { return JSON.parse(localStorage.getItem(SENT_KEY) || "[]") || []; } catch (_) { return []; } }
+  function records() {
+    const mine = localRecords();
+    const nat = nativeStats && Array.isArray(nativeStats.sent)
+      ? nativeStats.sent.map((r) => ({ at: Number(r.at) || 0, id: Number(r.id), name: r.name || `Obra ${r.id}`, added: Number(r.added) || 0, later: Number(r.later) || 0, cover: covers.get(Number(r.id)) || null }))
+      : [];
+    return mine.concat(nat).sort((a, b) => b.at - a.at);
+  }
   function addRecord(e, at) {
     if (!e || !e.id) return;
-    const list = records();
+    const list = localRecords();
     list.unshift({ at: at || Date.now(), id: e.id, name: e.name || `Obra ${e.id}`, added: Number(e.added) || 0, later: Number(e.later) || 0, cover: covers.get(Number(e.id)) || null });
     try { localStorage.setItem(SENT_KEY, JSON.stringify(list.slice(0, 150))); } catch (_) { /* ok */ }
     if (!$("view-panel").hidden) renderSentToday();

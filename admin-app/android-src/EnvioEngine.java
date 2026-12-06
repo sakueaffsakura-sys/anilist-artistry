@@ -1176,12 +1176,18 @@ final class EnvioEngine {
     int batchSize() { return cfg.fast ? Math.max(1, Math.min(cfg.cycleBatch, batchCap)) : PER_SEND; }
 
     /** Manda os capítulos de um lote ao site de 5 em 5 (máximo do site por pedido), um pedido logo depois do outro. */
-    private long[] postChapters(long id, List<Map<String, Object>> chapters) throws Soft {
+    /**
+     * Manda capítulos ao site. A cada resposta com capítulos salvos avisa "sent" (06/12): o serviço soma isso para
+     * "Hoje" e "Enviadas hoje" na hora, sem depender de a obra terminar a vez (o Android pode encerrar o envio no meio).
+     */
+    private long[] postChapters(long id, String name, List<Map<String, Object>> chapters) throws Soft {
         long added = 0, skipped = 0;
         for (int i = 0; i < chapters.size(); i += PER_SEND) {
             Map<String, Object> r = site(chapterPayload(id, new ArrayList<>(chapters.subList(i, Math.min(chapters.size(), i + PER_SEND)))));
-            added += count(r, "added");
+            long a = count(r, "added");
+            added += a;
             skipped += count(r, "skipped");
+            if (a > 0) emit("sent", "id", id, "name", name, "added", a);
         }
         return new long[] { added, skipped };
     }
@@ -1361,7 +1367,7 @@ final class EnvioEngine {
                 skipped += group.size() - chapters.size();
                 if (!chapters.isEmpty()) {
                     emit("posting", "count", chapters.size());
-                    long[] r = postChapters(id, chapters);
+                    long[] r = postChapters(id, title, chapters);
                     added += r[0];
                     skipped += r[1];
                 }
@@ -1467,7 +1473,7 @@ final class EnvioEngine {
                 }
                 if (!chapters.isEmpty()) {
                     emit("posting", "count", chapters.size());
-                    long[] r = postChapters(id, chapters);
+                    long[] r = postChapters(id, name, chapters);
                     long sk = r[1];
                     added += r[0];
                     skipped += sk;
@@ -2477,7 +2483,7 @@ final class EnvioEngine {
         for (Map.Entry<Slot, List<Map<String, Object>>> e : byWork.entrySet()) {
             Slot sl = e.getKey();
             try {
-                long[] r = postChapters(sl.id, e.getValue());
+                long[] r = postChapters(sl.id, sl.title, e.getValue());
                 sl.added += r[0];
                 sl.skipped += r[1];
                 added += r[0];
