@@ -15,7 +15,7 @@
   // Recusa seguida: 1, 2, 5, 10 e depois 15 min (até 12 vezes). Queda de conexão: esperas crescentes (~22 min).
   // Mesmas regras do motor nativo (android-src/EnvioEngine.java).
   const PACE = {
-    perSend: 5, waitMs: 72000, lockMs: 60000, lockSteps: [60000, 120000, 300000, 600000, 900000], maxLocksInRow: 12,
+    perSend: 5, waitMs: 72000, lockMs: 60000, lockSteps: [120000, 300000, 600000, 900000, 1800000], maxLocksInRow: 12,
     gapMs: 1500, apiGapMs: 60000, netWaits: [20000, 30000, 60000, 120000, 180000, 300000, 300000, 300000], cdnRefusalsForBlock: 5,
   };
   const LIST_PAGE = { "/obras/adicionados-recentes": 20, "/obras/atualizadas-recentes": 30 };
@@ -31,9 +31,10 @@
     if (!w || typeof w !== "object") return work;
     const f = w.formato && typeof w.formato === "object" ? w.formato : null;
     const name = f ? f.formt_nome : w.formt_nome;
-    if (typeof name !== "string" || !/\s/.test(name)) return work;
+    if (typeof name !== "string") return work;
     const k = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-    const fixed = k === "shoujo2" ? "Shoujo2" : k === "comic2" ? "Comic2" : null;
+    // O site só tem Shoujo2 e Comic2 como "2"; Yaoi 2 e Hentai 2 entram como Yaoi e Hentai.
+    const fixed = k === "shoujo2" ? "Shoujo2" : k === "comic2" ? "Comic2" : k === "yaoi2" ? "Yaoi" : k === "hentai2" ? "Hentai" : null;
     if (fixed) { if (f) f.formt_nome = fixed; else w.formt_nome = fixed; }
     return work;
   }
@@ -116,9 +117,14 @@
     }
 
     /** patient=true (envio): espera 1 min quando a API trava. false (navegação): avisa e não trava a tela. */
+    let tokenIdx = 0;
     async function mediocre(kind, path, patient) {
       if (patient === undefined) patient = true;
-      const token = (deps.mediocreToken() || "").trim().replace(/^Bearer\s+/i, "");
+      // Duas chaves (05/12): quando a em uso é recusada (401), passa para a outra (igual ao motor nativo).
+      const clean = (t) => String(t || "").trim().replace(/^Bearer\s+/i, "");
+      const keys = [clean(deps.mediocreToken()), clean(deps.mediocreToken2 ? deps.mediocreToken2() : "")].filter((t, i, a) => t && a.indexOf(t) === i);
+      if (tokenIdx >= keys.length) tokenIdx = 0;
+      let token = keys[tokenIdx] || "", switched = 0;
       if (!token && kind === "api") throw new Fatal("Cole sua chave da MediocreScan nas configurações.");
       let netFails = 0;
       for (;;) {
@@ -144,7 +150,12 @@
           await netRetry("da MediocreScan", netFails++, "sem conexão"); continue;
         }
         if (kind === "api" && r.status >= 520 && r.status <= 530 && apiIdx < API_HOSTS.length - 1) { apiIdx++; continue; }
-        if (r.status === 401) throw new Fatal("A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações.");
+        if (r.status === 401 && kind === "api" && keys.length > 1 && switched < keys.length - 1) {
+          switched++; tokenIdx = (tokenIdx + 1) % keys.length; token = keys[tokenIdx];
+          emit({ type: "log", text: `A chave ${((tokenIdx + keys.length - 1) % keys.length) + 1} da MediocreScan foi recusada (401); usando a chave ${tokenIdx + 1}.` });
+          continue;
+        }
+        if (r.status === 401) throw new Fatal(keys.length > 1 ? "A MediocreScan recusou as duas chaves (401). Cole chaves novas nas configurações." : "A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações.");
         if (r.status === 429 || r.status === 403) {
           const body = String(await r.text().catch(() => "")).slice(0, 300);
           const blocked = /bloquead|blocked|banned/i.test(body);
@@ -244,11 +255,13 @@
       return id;
     }
 
-    /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes | shoujo | shoujo2. */
+    /** Abas de formato (05/12: o app é só para estes formatos). */
+    const FORMAT_TABS = ["shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
+    /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes | shoujo | shoujo2 | yaoi | yaoi2 | hentai. */
     async function list(kind, page) {
       const off = (size) => (page > 1 ? `offset=${(page - 1) * size}` : "");
       let raw;
-      if (kind === "shoujo" || kind === "shoujo2") {
+      if (FORMAT_TABS.includes(kind)) {
         const q = off(30), f = await formatId(kind);
         raw = await browse(`/obras/atualizadas-recentes?formato=${f}${q ? `&${q}` : ""}`);
       } else if (kind === "inicio") {

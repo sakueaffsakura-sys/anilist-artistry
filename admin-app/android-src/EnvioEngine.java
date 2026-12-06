@@ -2,6 +2,7 @@ package __PKG__;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -39,8 +40,8 @@ final class EnvioEngine {
     static final long WAIT_MS = 72_000L;
     static final long API_GAP_MS = 60_000L;
     static final long CDN_GAP_MS = 1_500L;
-    /** Recusa seguida da MediocreScan: 1, 2, 5, 10 e depois 15 min entre tentativas. */
-    static final long[] LOCK_STEPS = { 60_000L, 120_000L, 300_000L, 600_000L, 900_000L };
+    /** Recusa seguida da MediocreScan: 2, 5, 10, 15 e depois 30 min entre tentativas (05/12: descansa mais para a chave não cair). */
+    static final long[] LOCK_STEPS = { 120_000L, 300_000L, 600_000L, 900_000L, 1_800_000L };
     static final int MAX_LOCKS = 12;
     /** Falha de conexão: espera cada vez mais (cerca de 22 min no total) antes de desistir. */
     static final long[] NET_WAITS = { 20_000L, 30_000L, 60_000L, 120_000L, 180_000L, 300_000L, 300_000L, 300_000L };
@@ -54,24 +55,29 @@ final class EnvioEngine {
      * Ciclo (padrão, escolhido pelo dono em 16/11): pega 15 capítulos de uma vez, manda ao site e pausa 2 min antes do
      * próximo lote. Os números vêm dos Ajustes (Config.cycle*); com mais de 1 lote por ciclo, espera 33 s entre eles.
      */
-    static final int CYCLE_BATCH = 15;
+    /*
+     * 05/12 (pedido do dono): mais devagar para as chaves não caírem, mas com folga para pelo menos 15 obras por dia:
+     * 5 capítulos por lote, 8 s entre os pedidos do lote e 3 min de pausa ≈ 1.500 capítulos por dia no máximo
+     * (15 obras × 10 capítulos da 1ª passada = 150).
+     */
+    static final int CYCLE_BATCH = 5;
     static final long CYCLE_GAP_MS = 33_000L;
     static final int CYCLE_BATCHES = 1;
-    static final long CYCLE_PAUSE_MS = 120_000L;
+    static final long CYCLE_PAUSE_MS = 180_000L;
     /** Recusa da API no meio do lote: os próximos lotes encolhem 5 capítulos (até 5) e voltam 5 a cada 1 h sem recusa. */
     static final int BATCH_STEP = 5;
     static final long BATCH_RESTORE_MS = 60 * 60_000L;
     /** Entre os pedidos de capítulo de um mesmo lote. */
-    static final long CYCLE_BURST_GAP_MS = 2_000L;
+    static final long CYCLE_BURST_GAP_MS = 8_000L;
     /** Entre os outros pedidos à API (obra, listas, busca), para não virar rajada fora do lote. */
-    static final long CYCLE_OTHER_GAP_MS = 10_000L;
+    static final long CYCLE_OTHER_GAP_MS = 20_000L;
 
     /* Modo automático: de quanto em quanto tempo olha as obras atualizadas na MediocreScan (1 pedido à API). */
     static final long AUTO_CYCLE_MS = 10 * 60_000L;
     /** De quanto em quanto tempo procura obras novas e liga pedidos de leitores. */
     static final long AUTO_DISCOVER_MS = 30 * 60_000L;
     /** Espera antes de tentar de novo quando algo precisa do admin (chave recusada, sessão encerrada). */
-    static final long AUTO_FATAL_RETRY_MS = 30 * 60_000L;
+    static final long AUTO_FATAL_RETRY_MS = 15 * 60_000L;
     /** Obras do site conferidas por ciclo, das que estão há mais tempo sem conferir. */
     static final int AUTO_ROUND_ROBIN = 4;
     /** Pedidos de leitores procurados na MediocreScan por ciclo (1 pedido à API cada). */
@@ -119,10 +125,16 @@ final class EnvioEngine {
      * entram na fila (de 50 em 50). Os números dos formatos não são fixos aqui: o celular descobre (pelas listas ou
      * perguntando formato por formato) e guarda.
      */
+    /**
+     * Formatos do app (05/12, pedido do dono: o APK é só para Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2). Comparados com
+     * o começo do nome sem espaços: "shoujo" pega Shoujo e Shoujo 2, "yaoi" pega Yaoi e Yaoi 2. O automático puxa
+     * todas as obras deles e deixa de fora as dos outros formatos.
+     */
+    static final String[] DEFAULT_FORMATS = { "hentai", "shoujo", "yaoi" };
     /** Obras por página nas listas da MediocreScan. */
     static final int PULL_PAGE = 30;
     /** Páginas lidas a cada olhada do automático (a cada 10 min) enquanto a varredura não acaba. */
-    static final int PULL_PAGES_PER_SCAN = 6;
+    static final int PULL_PAGES_PER_SCAN = 3;
     /** Depois de uma varredura completa, outra só depois disso; entre elas, a 1ª página de cada formato a cada 30 min. */
     static final long PULL_SWEEP_EVERY_MS = 24 * 3600_000L;
     /** Números de formato testados no máximo ao descobrir os formatos. */
@@ -236,7 +248,7 @@ final class EnvioEngine {
          * fila. Chaves comparadas com o começo do nome sem espaços ("shoujo" pega "Shoujo" e "Shoujo 2"). Padrão:
          * shoujo (pedido do dono em 03/12); trabalho guardado sem a opção (APK antigo) também puxa.
          */
-        final List<String> pull = new ArrayList<>(Collections.singletonList("shoujo"));
+        final List<String> pull = new ArrayList<>(Arrays.asList(DEFAULT_FORMATS));
 
         static AutoOptions from(Map<String, Object> job) {
             AutoOptions o = new AutoOptions();
@@ -310,6 +322,8 @@ final class EnvioEngine {
     static final class Config {
         volatile String site;
         String token;
+        /** Chave reserva (05/12): quando a principal cai (401 ou recusa), o envio passa a usar esta. */
+        String token2;
         String supabaseUrl;
         String supabaseKey;
         volatile Session session;
@@ -333,6 +347,7 @@ final class EnvioEngine {
             if (m == null) return c;
             c.site = Json.str(m.get("site"));
             c.token = Json.str(m.get("token"));
+            c.token2 = Json.str(m.get("token2"));
             c.supabaseUrl = Json.str(m.get("supabaseUrl"));
             c.supabaseKey = Json.str(m.get("supabaseKey"));
             c.session = Session.from(m.get("session"));
@@ -356,6 +371,7 @@ final class EnvioEngine {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("site", site);
             m.put("token", token);
+            m.put("token2", token2);
             m.put("supabaseUrl", supabaseUrl);
             m.put("supabaseKey", supabaseKey);
             Session s = session;
@@ -801,9 +817,49 @@ final class EnvioEngine {
         }
     }
 
-    private String token() {
-        String t = cfg.token == null ? "" : cfg.token.trim();
+    /* ---------- duas chaves da MediocreScan (05/12) ---------- */
+
+    /** Chave em uso (0 = principal, 1 = reserva) e até quando cada uma fica de lado depois de cair. */
+    private int tokenIdx = 0;
+    private final long[] tokenRest = new long[2];
+    /** Uma chave recusada (401) fica de lado por isso; depois é testada de novo (pode ter voltado). */
+    static final long TOKEN_REST_MS = 30 * 60_000L;
+    /** Chave que levou "pedidos demais"/bloqueio descansa isso enquanto a outra trabalha. */
+    static final long TOKEN_LOCK_REST_MS = 10 * 60_000L;
+
+    private static String clean(String t) {
+        t = t == null ? "" : t.trim();
         return t.regionMatches(true, 0, "Bearer ", 0, 7) ? t.substring(7).trim() : t;
+    }
+
+    private String[] tokens() {
+        String a = clean(cfg.token), b = clean(cfg.token2);
+        if (a.isEmpty()) { a = b; b = ""; }
+        if (b.equals(a)) b = "";
+        return new String[] { a, b };
+    }
+
+    int tokenIndex() { return tokenIdx; }
+
+    private String token() {
+        String[] t = tokens();
+        if (t[1].isEmpty()) tokenIdx = 0;
+        // A chave em uso está descansando e a outra não: usa a outra.
+        if (!t[1].isEmpty() && tokenRest[tokenIdx] > clock.now() && tokenRest[1 - tokenIdx] <= clock.now()) tokenIdx = 1 - tokenIdx;
+        return t[tokenIdx];
+    }
+
+    /** A chave em uso caiu: deixa de lado por `restMs` e passa para a outra. false se não há outra disponível. */
+    private boolean switchToken(String why, long restMs) {
+        String[] t = tokens();
+        tokenRest[tokenIdx] = clock.now() + restMs;
+        if (t[1].isEmpty()) return false;
+        int other = 1 - tokenIdx;
+        if (tokenRest[other] > clock.now()) return false;
+        log("A chave " + (tokenIdx + 1) + " da MediocreScan caiu (" + why + "); usando a chave " + (other + 1) + ".");
+        tokenIdx = other;
+        emit("token-switch", "index", other + 1, "reason", why);
+        return true;
     }
 
     private Request get(String url, String bearer) {
@@ -821,12 +877,12 @@ final class EnvioEngine {
     }
 
     private Object mediocre(boolean api, String path, Http http) throws Soft {
-        String token = token();
-        if (api && token.isEmpty()) throw new Fatal("Cole sua chave da MediocreScan nas configurações.");
+        if (api && token().isEmpty()) throw new Fatal("Cole sua chave da MediocreScan nas configurações.");
         int netFails = 0;
         for (;;) {
             checkStop();
             slot(api, false);
+            String token = token();
             Response r;
             try {
                 r = http.send(get((api ? API : CDN) + path, api ? token : null));
@@ -836,7 +892,12 @@ final class EnvioEngine {
                 continue;
             }
             checkStop();
-            if (r.status == 401) throw new Fatal("A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações.");
+            if (api && r.status == 401) {
+                if (switchToken("chave recusada, 401", TOKEN_REST_MS)) continue;
+                throw new Fatal(tokens()[1].isEmpty()
+                    ? "A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações."
+                    : "A MediocreScan recusou as duas chaves (401). O automático testa de novo sozinho; se continuar, cole chaves novas.");
+            }
             if (r.status == 429 || r.status == 403) {
                 String head = r.body == null ? "" : r.body.substring(0, Math.min(300, r.body.length()));
                 boolean blocked = IP_BLOCK.matcher(head).find();
@@ -847,7 +908,11 @@ final class EnvioEngine {
                     return null;
                 }
                 String reason = r.status == 429 ? "pedidos demais" : blocked ? "IP bloqueado" : api ? "acesso recusado" : "o CDN recusou as páginas";
-                if (api) shrinkBatch();
+                if (api) {
+                    shrinkBatch();
+                    // Com a chave reserva, a que levou a recusa descansa e a outra segue depois de uma pausa curta.
+                    if (switchToken(reason, TOKEN_LOCK_REST_MS)) { pause(LOCK_STEPS[0]); continue; }
+                }
                 lockPause(reason);
                 continue;
             }
@@ -878,7 +943,9 @@ final class EnvioEngine {
      */
     Response uiGet(String path, String bearer) throws IOException {
         slot(true, true);
-        return uiHttp.send(get(API + path, bearer != null && !bearer.isEmpty() ? bearer : token()));
+        // A tela manda a chave principal: usa a que o envio está usando agora (pode ser a reserva).
+        String b = clean(bearer);
+        return uiHttp.send(get(API + path, b.isEmpty() || b.equals(clean(cfg.token)) || b.equals(clean(cfg.token2)) ? token() : b));
     }
 
     /* ---------- sessão do site ---------- */
@@ -1240,6 +1307,7 @@ final class EnvioEngine {
             emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", Math.max(0, left - 1), "note", "não encontrada na MediocreScan");
             return out;
         }
+        if (autoOpts != null && leaveOutside(id, name, work)) return out;
         fixFormatName(work);
         Map<String, Object> w = site(Json.map("action", "work", "obraId", id, "work", work, "publish", true));
         List<Long> pending = longs(w.get("pendingCapIds"));
@@ -1526,7 +1594,7 @@ final class EnvioEngine {
             Map<Long, String> hits = new LinkedHashMap<>();
             for (Map<String, Object> o : listOf(mediocre(true, "/obras/buscar?string=" + enc))) {
                 Long id = workIdOf(o);
-                if (id == null) continue;
+                if (id == null || !allowedWork(o)) continue;
                 List<String> names = new ArrayList<>();
                 names.add(workNameOf(o));
                 List<Object> alts = Json.arr(o.get("obr_titulos_alternativos"));
@@ -1617,6 +1685,7 @@ final class EnvioEngine {
         for (Long id : updated) {
             if (!imported.contains(id)) continue;
             Map<String, Object> entry = found.get(id);
+            if (!allowedWork(entry)) continue;
             String sig = signature(entry);
             String before = seen.put(id, sig);
             double theirs = listLatest(entry);
@@ -1639,7 +1708,7 @@ final class EnvioEngine {
         if (discover) {
             List<Map<String, Object>> items = new ArrayList<>();
             for (Long id : ids) {
-                if (known.contains(id)) continue;
+                if (known.contains(id) || !allowedWork(found.get(id))) continue;
                 if (items.size() >= AUTO_DISCOVER_MAX) break;
                 items.add(Json.map("obraId", id, "title", workNameOf(found.get(id))));
             }
@@ -1731,9 +1800,10 @@ final class EnvioEngine {
         if (w == null) return;
         Map<String, Object> fm = Json.obj(w.get("formato"));
         String name = fm != null ? Json.str(fm.get("formt_nome")) : Json.str(w.get("formt_nome"));
-        if (name == null || !name.matches(".*\\s.*")) return;
+        if (name == null) return;
         String k = formatKey(name);
-        String fixed = "shoujo2".equals(k) ? "Shoujo2" : "comic2".equals(k) ? "Comic2" : null;
+        // O site só tem Shoujo2 e Comic2 como "2"; Yaoi 2 e Hentai 2 entram como Yaoi e Hentai.
+        String fixed = "shoujo2".equals(k) ? "Shoujo2" : "comic2".equals(k) ? "Comic2" : "yaoi2".equals(k) ? "Yaoi" : "hentai2".equals(k) ? "Hentai" : null;
         if (fixed == null) return;
         if (fm != null) fm.put("formt_nome", fixed);
         else w.put("formt_nome", fixed);
@@ -2045,8 +2115,46 @@ final class EnvioEngine {
         log("Condições de volta: o automático continua.");
     }
 
-    /** Obra deixada para depois por falhas seguidas (esquecida depois de 6 h). */
+    /** Obras fora dos formatos do app (05/12: só Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2) vistas nesta sessão. */
+    private final Set<Long> outside = new HashSet<>();
+
+    /** Formatos do automático (vazio = todos). */
+    private List<String> onlyFormats() {
+        AutoOptions o = autoOpts;
+        return o == null ? Collections.<String>emptyList() : o.pull;
+    }
+
+    /** A obra (da lista ou da página dela) é de um formato do app? Sem o nome do formato, deixa passar. */
+    private boolean allowedWork(Map<String, Object> o) {
+        List<String> keys = onlyFormats();
+        if (keys.isEmpty() || o == null) return true;
+        String name = formatNameOf(o);
+        return name == null || wantedFormat(name, keys);
+    }
+
+    /**
+     * Obra aberta pelo automático fora dos formatos do app: tira da fila do site e não volta mais nesta sessão.
+     * true se a obra ficou de fora.
+     */
+    private boolean leaveOutside(long id, String name, Object work) {
+        Map<String, Object> wm = Json.obj(unwrap(work));
+        if (allowedWork(wm)) return false;
+        outside.add(id);
+        try { site(Json.map("action", "finish", "obraId", id, "added", 0, "remaining", 0)); } catch (Soft | RuntimeException ignored) { /* só sai da fila depois */ }
+        String title = wm != null && Json.str(wm.get("obr_nome")) != null ? Json.str(wm.get("obr_nome")) : name != null ? name : "Obra " + id;
+        log(title + ": formato " + formatNameOf(wm) + " fica de fora (o app é só para " + pullLabelKeys() + ").");
+        emit("work-done", "id", id, "name", title, "added", 0, "skipped", 0, "left", 0, "note", "fora dos formatos do app", "wheel", true);
+        return true;
+    }
+
+    private String pullLabelKeys() {
+        List<String> keys = onlyFormats();
+        return keys.isEmpty() ? "todos os formatos" : pullLabel(keys);
+    }
+
+    /** Obra deixada para depois por falhas seguidas (esquecida depois de 6 h) ou fora dos formatos do app. */
     private boolean failedOut(Map<Long, long[]> fails, long id) {
+        if (outside.contains(id)) return true;
         long[] f = fails.get(id);
         if (f == null) return false;
         if (clock.now() - f[1] > AUTO_FAIL_FORGET_MS) { fails.remove(id); return false; }
@@ -2205,6 +2313,7 @@ final class EnvioEngine {
             emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", 0, "note", "não encontrada na MediocreScan", "wheel", true);
             return null;
         }
+        if (!isFocus && leaveOutside(id, name, work)) return null;
         fixFormatName(work);
         Map<String, Object> w = site(Json.map("action", "work", "obraId", id, "work", work, "publish", true));
         List<Long> pending = longs(w.get("pendingCapIds"));
