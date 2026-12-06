@@ -138,9 +138,9 @@ final class EnvioEngine {
     /** Depois de uma varredura completa, outra só depois disso; entre elas, a 1ª página de cada formato a cada 30 min. */
     static final long PULL_SWEEP_EVERY_MS = 24 * 3600_000L;
     /** Números de formato testados no máximo ao descobrir os formatos. */
-    static final int PULL_PROBE_MAX = 40;
+    static final int PULL_PROBE_MAX = 80;
     /** Formatos seguidos sem obra (depois de achar algum) que encerram a descoberta. */
-    static final int PULL_PROBE_EMPTY_STOP = 6;
+    static final int PULL_PROBE_EMPTY_STOP = 30;
     /** Os números dos formatos são conferidos de novo depois disso. */
     static final long PULL_FORMATS_TTL_MS = 7 * 24 * 3600_000L;
     /** Sem achar os formatos pedidos, tenta descobrir de novo depois disso. */
@@ -439,6 +439,8 @@ final class EnvioEngine {
         /** Número do formato na MediocreScan → nome dele (ex.: 7 → "Shoujo"). */
         final Map<Long, String> formats = new LinkedHashMap<>();
         long formatsAt;
+        /** Versão da descoberta (2: até o formato 80, com buracos; 06/12, Shoujo 2 e Yaoi 2 não apareciam). */
+        long probeV;
         /** Formatos pedidos quando a varredura começou (se mudar, começa outra). */
         String key = "";
         long startedAt, finishedAt, offset, lastFirst, pages, seen, queued, onSite;
@@ -448,7 +450,7 @@ final class EnvioEngine {
         Map<String, Object> toMap() {
             Map<String, Object> f = new LinkedHashMap<>();
             for (Map.Entry<Long, String> e : formats.entrySet()) f.put(String.valueOf(e.getKey()), e.getValue());
-            return Json.map("formats", f, "formatsAt", formatsAt, "key", key, "startedAt", startedAt, "finishedAt", finishedAt,
+            return Json.map("formats", f, "formatsAt", formatsAt, "probeV", probeV, "key", key, "startedAt", startedAt, "finishedAt", finishedAt,
                 "fmts", new ArrayList<Object>(fmts), "idx", idx, "offset", offset, "lastFirst", lastFirst, "pages", pages,
                 "seen", seen, "queued", queued, "onSite", onSite);
         }
@@ -462,6 +464,7 @@ final class EnvioEngine {
                 try { if (name != null) p.formats.put(Long.parseLong(e.getKey()), name); } catch (NumberFormatException ignored) { /* ok */ }
             }
             p.formatsAt = count(m, "formatsAt");
+            p.probeV = count(m, "probeV");
             String k = Json.str(m.get("key"));
             p.key = k == null ? "" : k;
             p.startedAt = count(m, "startedAt");
@@ -1891,6 +1894,28 @@ final class EnvioEngine {
         String label = pullLabel(keys);
         log("Procurando os formatos " + label + " na MediocreScan (um pedido por formato, só desta vez).");
         emit("pull-probe", "label", label);
+        // A API pode ter a lista de formatos pronta: vale mais que perguntar número por número.
+        boolean listed = false;
+        for (String route : new String[] { "/formatos", "/obras/formatos" }) {
+            List<Map<String, Object>> fl;
+            try { fl = listOf(mediocre(true, route)); } catch (Soft e) { continue; }
+            int got = 0;
+            for (Map<String, Object> o : fl) {
+                Long id = Json.whole(o.get("formt_id"));
+                if (id == null) id = Json.whole(o.get("id"));
+                String n = Json.str(o.get("formt_nome"));
+                if (n == null) n = Json.str(o.get("nome"));
+                if (n == null) n = Json.str(o.get("name"));
+                if (id != null && id > 0 && n != null && !n.trim().isEmpty()) { p.formats.put(id, n.trim()); got++; }
+            }
+            if (got > 0) { log("A MediocreScan mandou a lista de " + got + " formatos."); listed = true; break; }
+        }
+        if (listed) {
+            p.formatsAt = clock.now();
+            p.probeV = 2;
+            savePull();
+            return;
+        }
         List<Map<String, Object>> all = listOf(mediocre(true, "/obras/atualizadas-recentes"));
         noteFormats(all);
         String unfiltered = idHead(all);
@@ -1920,6 +1945,7 @@ final class EnvioEngine {
             if (name != null && !name.isEmpty()) p.formats.put(n, name);
         }
         p.formatsAt = clock.now();
+        p.probeV = 2;
         savePull();
         List<String> found = new ArrayList<>();
         for (Map.Entry<Long, String> e : p.formats.entrySet()) found.add(e.getValue() + " = " + e.getKey());
@@ -1977,7 +2003,7 @@ final class EnvioEngine {
         List<Long> targets = pullTargets(opts.pull);
         // Números que as próprias listas trouxeram (formt_id) valem sem perguntar formato por formato.
         if (p.formatsAt == 0 && !targets.isEmpty()) { p.formatsAt = now; savePull(); }
-        boolean stale = now - p.formatsAt > PULL_FORMATS_TTL_MS;
+        boolean stale = now - p.formatsAt > PULL_FORMATS_TTL_MS || p.probeV < 2;
         if (targets.isEmpty() ? now - p.formatsAt >= PULL_PROBE_RETRY_MS : stale && full) {
             probeFormats(opts.pull);
             targets = pullTargets(opts.pull);

@@ -227,31 +227,66 @@
      */
     const fmtKey = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
     let formatMap = null;
+    /** Acha o número do formato: nome igual ("shoujo2") ou, para os "2", nome que começa igual e tem 2 ("Shoujo (2)"). */
+    function findFormat(m, key) {
+      const e = Object.entries(m || {});
+      for (const [id, name] of e) if (fmtKey(name) === key) return Number(id);
+      const base = key.replace(/2$/, "");
+      if (base !== key) for (const [id, name] of e) { const k = fmtKey(name); if (k.startsWith(base) && k.includes("2")) return Number(id); }
+      return null;
+    }
+    const formatList = (m) => Object.entries(m || {}).sort((a, b) => a[0] - b[0]).map(([id, n]) => `${n} (${id})`).join(", ");
+    /** Lista de formatos da API ({formt_id, formt_nome} ou {id, nome}), quando ela tem essa rota. */
+    async function formatsRoute() {
+      for (const path of ["/formatos", "/obras/formatos"]) {
+        let raw = null;
+        try { raw = await browse(path); } catch (e) { if (e instanceof Fatal) throw e; continue; }
+        const d = raw && (Array.isArray(raw) ? raw : Array.isArray(raw.data) ? raw.data : null);
+        const out = {};
+        (d || []).forEach((o) => { const id = Number(o && (o.formt_id ?? o.id)), n = o && (o.formt_nome || o.nome || o.name); if (id > 0 && n) out[id] = String(n); });
+        if (Object.keys(out).length) return out;
+      }
+      return null;
+    }
     async function formatId(key) {
       const F = deps.formats || {};
-      const find = (m) => { for (const [id, name] of Object.entries(m || {})) if (fmtKey(name) === key) return Number(id); return null; };
       if (!formatMap) { try { formatMap = F.load ? F.load() || {} : {}; } catch (_) { formatMap = {}; } }
-      let id = find(formatMap);
+      let id = findFormat(formatMap, key);
       if (id) return id;
-      try { const n = F.native ? await F.native() : null; if (n && find(n)) { formatMap = Object.assign({}, formatMap, n); if (F.save) F.save(formatMap); return find(n); } } catch (_) { /* sem motor nativo */ }
+      try {
+        const n = F.native ? await F.native() : null;
+        if (n && Object.keys(n).length) { formatMap = Object.assign({}, formatMap, n); if (F.save) F.save(formatMap); id = findFormat(formatMap, key); if (id) return id; }
+      } catch (_) { /* sem motor nativo */ }
+      // Já procurou todos há pouco e não achou: não repete os pedidos a cada toque.
+      const probedAt = Number(formatMap.__probedAt) || 0;
+      const known = Object.fromEntries(Object.entries(formatMap).filter(([k]) => /^\d+$/.test(k)));
+      if (deps.now() - probedAt < 6 * 3600000) throw new Error(`Não achei esse formato na MediocreScan. Formatos achados: ${formatList(known) || "nenhum"}.`);
       emit({ type: "formats-probe" });
-      const head = (ws) => ws.slice(0, 5).map((w) => w.id).join(",");
-      const all = head(P.parseWorks(await browse("/obras/atualizadas-recentes")));
-      let empty = 0, any = false;
-      for (let n = 1; n <= 40; n++) {
-        let ws = [];
-        try { ws = P.parseWorks(await browse(`/obras/atualizadas-recentes?formato=${n}`)); } catch (e) { if (e instanceof Fatal) throw e; ws = []; }
-        const names = ws.map((w) => w.format).filter(Boolean), counts = {};
-        names.forEach((x) => { counts[fmtKey(x)] = (counts[fmtKey(x)] || 0) + 1; });
-        const top = Object.keys(counts).find((k) => counts[k] * 10 >= names.length * 8);
-        if (!ws.length || (names.length && !top) || (!names.length && head(ws) === all)) { if (any && ++empty >= 6) break; continue; }
-        any = true; empty = 0;
-        if (top) formatMap[n] = names.find((x) => fmtKey(x) === top);
-        if (top === key) break;
+      const route = await formatsRoute();
+      if (route) Object.assign(formatMap, route);
+      if (!findFormat(formatMap, key)) {
+        // Pergunta número por número (1 a 80); os números podem ter buracos, então só para depois de 30 vazios seguidos.
+        const head = (ws) => ws.slice(0, 5).map((w) => w.id).join(",");
+        const all = head(P.parseWorks(await browse("/obras/atualizadas-recentes")));
+        let empty = 0, any = false;
+        for (let n = 1; n <= 80; n++) {
+          let ws = [];
+          try { ws = P.parseWorks(await browse(`/obras/atualizadas-recentes?formato=${n}`)); } catch (e) { if (e instanceof Fatal) throw e; ws = []; }
+          const names = ws.map((w) => w.format).filter(Boolean), counts = {};
+          names.forEach((x) => { counts[fmtKey(x)] = (counts[fmtKey(x)] || 0) + 1; });
+          const top = Object.keys(counts).find((k) => counts[k] * 10 >= names.length * 8);
+          if (!ws.length || (names.length && !top) || (!names.length && head(ws) === all)) { if (any && ++empty >= 30) break; continue; }
+          any = true; empty = 0;
+          if (top) formatMap[n] = names.find((x) => fmtKey(x) === top);
+        }
       }
+      formatMap.__probedAt = deps.now();
       if (F.save) F.save(formatMap);
-      id = find(formatMap);
-      if (!id) throw new Error("Não achei esse formato na MediocreScan.");
+      id = findFormat(formatMap, key);
+      if (!id) {
+        const k2 = Object.fromEntries(Object.entries(formatMap).filter(([k]) => /^\d+$/.test(k)));
+        throw new Error(`Não achei esse formato na MediocreScan. Formatos achados: ${formatList(k2) || "nenhum"}.`);
+      }
       return id;
     }
 
@@ -310,13 +345,15 @@
     }
     /** Quais IDs já estão no site e quais já estão na fila. */
     async function status(ids) {
-      const imported = new Set(), queued = new Set();
+      const imported = new Set(), queued = new Set(), latest = new Map();
       for (let i = 0; i < ids.length; i += 100) {
         const r = await site({ action: "check", ids: ids.slice(i, i + 100) });
         (r.imported || []).forEach((id) => imported.add(id));
         (r.queued || []).forEach((id) => queued.add(id));
+        // Último capítulo que o site tem de cada obra (para ver quem tem capítulo novo).
+        Object.entries(r.latest || {}).forEach(([id, n]) => { if (Number.isFinite(Number(n))) latest.set(Number(id), Number(n)); });
       }
-      return { imported, queued };
+      return { imported, queued, latest };
     }
     const plan = () => site({ action: "plan", syncLimit: 0 });
     async function enqueue(works) {

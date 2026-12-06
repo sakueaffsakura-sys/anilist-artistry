@@ -82,6 +82,13 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   {slots: [{id, name, cover, got, total, later, focus}], max}, `wheel-lote` {batch, works, added, batchMs}; `work-done`
   traz `wheel`. Parar conta ao site o que falta de cada obra aberta (`closeAll`). A revisão continua antes (uma obra por
   vez).
+- **Abas de formato só com o que falta (06/12):** Shoujo, Shoujo 2, Yaoi, Yaoi 2 e Hentai mostram só obras que
+  não estão publicadas (novas ou na fila) e as do site com capítulo novo (último capítulo da lista da MediocreScan
+  maior que o `latest` do `check`; selo amarelo "+N cap."). Cada toque lê até 4 páginas para juntar umas 9 obras.
+  Formatos: rota `/formatos` (ou `/obras/formatos`) se existir; senão número por número de 1 a 80, parando só depois
+  de 30 vazios seguidos (os números têm buracos: Shoujo 2 e Yaoi 2 não eram achados com o limite antigo de 40/6).
+  O motor nativo refaz a descoberta uma vez com o limite novo (`probeV` 2). Sem achar, a aba lista os formatos
+  achados para o dono mandar print.
 - **Duas chaves, ritmo mais calmo e só alguns formatos (pedido do dono em 05/12):**
   - Ajustes → "Chave reserva": quando a chave em uso leva 401, ela fica de lado 30 min e o envio passa para a outra;
     com "pedidos demais"/bloqueio, a que levou a recusa descansa 10 min e a outra segue depois de 2 min. As duas
