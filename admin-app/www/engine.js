@@ -258,9 +258,10 @@
         if (n && Object.keys(n).length) { formatMap = Object.assign({}, formatMap, n); if (F.save) F.save(formatMap); id = findFormat(formatMap, key); if (id) return id; }
       } catch (_) { /* sem motor nativo */ }
       // Já procurou todos há pouco e não achou: não repete os pedidos a cada toque.
-      const probedAt = Number(formatMap.__probedAt) || 0;
+      // Procura feita antes da 1.63 não guardava o que veio em cada número: vale procurar de novo.
+      const probedAt = formatMap.__why ? Number(formatMap.__probedAt) || 0 : 0;
       const known = Object.fromEntries(Object.entries(formatMap).filter(([k]) => /^\d+$/.test(k)));
-      if (deps.now() - probedAt < 6 * 3600000) throw new Error(`Não achei esse formato na MediocreScan. Formatos achados: ${formatList(known) || "nenhum"}.`);
+      if (deps.now() - probedAt < 6 * 3600000) throw notFound(known);
       emit({ type: "formats-probe" });
       const route = await formatsRoute();
       if (route) Object.assign(formatMap, route);
@@ -269,13 +270,20 @@
         const head = (ws) => ws.slice(0, 5).map((w) => w.id).join(",");
         const all = head(P.parseWorks(await browse("/obras/atualizadas-recentes")));
         let empty = 0, any = false;
+        const why = (formatMap.__why = {});
         for (let n = 1; n <= 80; n++) {
-          let ws = [];
-          try { ws = P.parseWorks(await browse(`/obras/atualizadas-recentes?formato=${n}`)); } catch (e) { if (e instanceof Fatal) throw e; ws = []; }
+          let ws = [], err = "";
+          try { ws = P.parseWorks(await browse(`/obras/atualizadas-recentes?formato=${n}`)); } catch (e) { if (e instanceof Fatal) throw e; ws = []; err = e.message || "erro"; }
           const names = ws.map((w) => w.format).filter(Boolean), counts = {};
           names.forEach((x) => { counts[fmtKey(x)] = (counts[fmtKey(x)] || 0) + 1; });
           const top = Object.keys(counts).find((k) => counts[k] * 10 >= names.length * 8);
-          if (!ws.length || (names.length && !top) || (!names.length && head(ws) === all)) { if (any && ++empty >= 30) break; continue; }
+          if (!ws.length || (names.length && !top) || (!names.length && head(ws) === all)) {
+            // Guarda o que veio: um formato real pode vir com obras de nomes misturados (o dono escolhe na tela).
+            const mixed = [...new Set(names)].slice(0, 3).join(", ");
+            why[n] = err ? "erro" : !ws.length ? "vazio" : head(ws) === all ? "igual à lista geral" : `${ws.length}+ obras (${mixed})`;
+            if (any && ++empty >= 30) break;
+            continue;
+          }
           any = true; empty = 0;
           if (top) formatMap[n] = names.find((x) => fmtKey(x) === top);
         }
@@ -283,11 +291,24 @@
       formatMap.__probedAt = deps.now();
       if (F.save) F.save(formatMap);
       id = findFormat(formatMap, key);
-      if (!id) {
-        const k2 = Object.fromEntries(Object.entries(formatMap).filter(([k]) => /^\d+$/.test(k)));
-        throw new Error(`Não achei esse formato na MediocreScan. Formatos achados: ${formatList(k2) || "nenhum"}.`);
-      }
+      if (!id) throw notFound(Object.fromEntries(Object.entries(formatMap).filter(([k]) => /^\d+$/.test(k))));
       return id;
+    }
+    /** Erro com os números sem nome que têm obras: a tela deixa o dono ver cada um e dizer qual é o formato. */
+    function notFound(known) {
+      const why = formatMap.__why || {};
+      const top = Math.max(0, ...Object.keys(known).map(Number));
+      const gaps = Object.entries(why).filter(([n]) => Number(n) <= top + 3).map(([n, w]) => `${n}: ${w}`).join("; ");
+      const e = new Error(`Não achei esse formato na MediocreScan. Formatos achados: ${formatList(known) || "nenhum"}.${gaps ? ` Números sem nome: ${gaps}.` : ""}`);
+      e.candidates = Object.entries(why).filter(([n, w]) => !known[n] && /obras/.test(w)).map(([n, w]) => ({ id: Number(n), why: w }));
+      return e;
+    }
+    /** O dono disse na tela que o formato `id` é `name` (ex.: 6 → "Shoujo 2"). */
+    function setFormatName(id, name) {
+      if (!formatMap) { try { formatMap = (deps.formats && deps.formats.load && deps.formats.load()) || {}; } catch (_) { formatMap = {}; } }
+      formatMap[id] = name;
+      if (deps.formats && deps.formats.save) deps.formats.save(formatMap);
+      if (deps.formats && deps.formats.setNative) Promise.resolve(deps.formats.setNative(id, name)).catch(() => {});
     }
 
     /** Abas de formato (05/12: o app é só para estes formatos). */
@@ -296,8 +317,8 @@
     async function list(kind, page) {
       const off = (size) => (page > 1 ? `offset=${(page - 1) * size}` : "");
       let raw;
-      if (FORMAT_TABS.includes(kind)) {
-        const q = off(30), f = await formatId(kind);
+      if (FORMAT_TABS.includes(kind) || /^fmt:\d+$/.test(kind)) {
+        const q = off(30), f = kind.startsWith("fmt:") ? Number(kind.slice(4)) : await formatId(kind);
         raw = await browse(`/obras/atualizadas-recentes?formato=${f}${q ? `&${q}` : ""}`);
       } else if (kind === "inicio") {
         try { raw = await browse("/obras/home"); }
@@ -535,7 +556,7 @@
     }
 
     return {
-      list, search, lists, reading, work, chapter, thumbs, status, plan, enqueue, run, sendChapters,
+      list, search, lists, reading, setFormatName, work, chapter, thumbs, status, plan, enqueue, run, sendChapters,
       chapterStatus: (obraId) => site({ action: "chapter_status", obraId }),
       queueRemove: (obraIds) => site({ action: "queue_remove", obraIds }),
       queueClear: () => site({ action: "queue_clear" }),

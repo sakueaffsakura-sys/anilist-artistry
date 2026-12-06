@@ -224,6 +224,18 @@ final class EnvioStore {
         else prefs.edit().putString("pull", Json.stringify(pull)).apply();
     }
 
+    /** Números de formato confirmados pelo dono na tela (ex.: {"6": "Shoujo 2"}). */
+    synchronized void saveUserFormat(long id, String name) {
+        Map<String, Object> m = loadUserFormats();
+        if (m == null) m = new java.util.LinkedHashMap<>();
+        m.put(String.valueOf(id), name);
+        prefs.edit().putString("userFormats", Json.stringify(m)).apply();
+    }
+
+    synchronized Map<String, Object> loadUserFormats() {
+        try { return Json.obj(Json.parse(prefs.getString("userFormats", "null"))); } catch (Json.ParseError e) { return null; }
+    }
+
     synchronized Map<String, Object> loadPull() {
         try { return Json.obj(Json.parse(prefs.getString("pull", "null"))); } catch (Json.ParseError e) { return null; }
     }

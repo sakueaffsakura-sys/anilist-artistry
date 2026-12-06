@@ -82,6 +82,11 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   {slots: [{id, name, cover, got, total, later, focus}], max}, `wheel-lote` {batch, works, added, batchMs}; `work-done`
   traz `wheel`. Parar conta ao site o que falta de cada obra aberta (`closeAll`). A revisão continua antes (uma obra por
   vez).
+- **Formato sem nome (06/12, Shoujo 2):** a MediocreScan devolve obras para números que não têm um nome único
+  (as obras vêm com nomes de formato misturados). A procura da tela guarda o que veio em cada número (`__why`) e,
+  sem achar o formato pelo nome, mostra "Ver o número N" para cada número com obras; o dono confere as obras e
+  toca "Sim, é Shoujo 2". O número vai para a tela (localStorage) e para o automático (plugin `setFormat`,
+  `EnvioStore` "userFormats"): o motor puxa esse formato sem conferir o nome das obras e começa outra varredura.
 - **Abas de formato só com o que falta (06/12):** Shoujo, Shoujo 2, Yaoi, Yaoi 2 e Hentai mostram só obras que
   não estão publicadas (novas ou na fila) e as do site com capítulo novo (último capítulo da lista da MediocreScan
   maior que o `latest` do `check`; selo amarelo "+N cap."). Cada toque lê até 4 páginas para juntar umas 9 obras.

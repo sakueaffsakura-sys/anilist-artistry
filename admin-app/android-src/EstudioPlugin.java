@@ -115,13 +115,28 @@ public class EstudioPlugin extends Plugin {
     public void formats(PluginCall call) {
         JSObject r = new JSObject();
         try {
-            java.util.Map<String, Object> p = EnvioStore.get(getContext()).loadPull();
+            EnvioStore st = EnvioStore.get(getContext());
+            java.util.Map<String, Object> p = st.loadPull();
+            java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
             Object f = p == null ? null : p.get("formats");
-            r.put("formats", new JSObject(Json.stringify(f instanceof java.util.Map ? f : new java.util.LinkedHashMap<String, Object>())));
+            if (f instanceof java.util.Map) for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) f).entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+            java.util.Map<String, Object> u = st.loadUserFormats();
+            if (u != null) out.putAll(u);
+            r.put("formats", new JSObject(Json.stringify(out)));
         } catch (JSONException | RuntimeException e) {
             r.put("formats", new JSObject());
         }
         call.resolve(r);
+    }
+
+    /** O dono confirmou na tela que o número `id` é o formato `name` (vale para a tela e para o automático). */
+    @PluginMethod
+    public void setFormat(PluginCall call) {
+        Long id = call.getLong("id");
+        String name = call.getString("name");
+        if (id == null || id <= 0 || name == null || name.trim().isEmpty()) { call.reject("Formato inválido."); return; }
+        EnvioStore.get(getContext()).saveUserFormat(id, name.trim());
+        call.resolve(new JSObject());
     }
 
     /** Eventos desde `since` + estado (rodando, trabalho guardado, sessão renovada). */

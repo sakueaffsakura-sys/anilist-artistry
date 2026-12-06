@@ -215,6 +215,8 @@ final class EnvioEngine {
         /** Formatos puxados inteiros: números dos formatos e a varredura (para continuar depois de o app fechar). */
         default Map<String, Object> loadPull() { return null; }
         default void savePull(Map<String, Object> pull) { }
+        /** Números de formato que o dono confirmou na tela (ex.: {"6": "Shoujo 2"}); valem mais que a descoberta. */
+        default Map<String, Object> loadUserFormats() { return null; }
     }
 
     /** Rede e bateria no momento. */
@@ -1730,9 +1732,23 @@ final class EnvioEngine {
 
     private Pull pull;
 
+    /** Números confirmados pelo dono (a página desses formatos pode vir com nomes misturados: não conferir). */
+    private final Set<Long> userFormats = new HashSet<>();
+
     private Pull pullState() {
         if (pull == null) {
             try { pull = Pull.from(host.loadPull()); } catch (RuntimeException e) { pull = new Pull(); }
+        }
+        Map<String, Object> u = null;
+        try { u = host.loadUserFormats(); } catch (RuntimeException ignored) { /* sem escolhas */ }
+        if (u != null) for (Map.Entry<String, Object> e : u.entrySet()) {
+            String name = Json.str(e.getValue());
+            try {
+                long id = Long.parseLong(e.getKey());
+                if (name == null || name.trim().isEmpty()) continue;
+                userFormats.add(id);
+                pull.formats.put(id, name.trim());
+            } catch (NumberFormatException ignored) { /* ok */ }
         }
         return pull;
     }
@@ -1962,7 +1978,7 @@ final class EnvioEngine {
         r.first = firstId(works);
         r.format = works.isEmpty() ? null : pageFormat(works);
         // Número de formato errado (a MediocreScan mudou os números): não põe nada na fila.
-        if (r.format != null && !wantedFormat(r.format, keys)) return r;
+        if (r.format != null && !userFormats.contains(fmt) && !wantedFormat(r.format, keys)) return r;
         Map<Long, String> names = new LinkedHashMap<>();
         for (Map<String, Object> o : works) {
             Long id = workIdOf(o);
@@ -2015,7 +2031,9 @@ final class EnvioEngine {
         }
         String key = String.join(",", opts.pull);
         boolean sweeping = p.startedAt > 0 && p.finishedAt == 0 && key.equals(p.key);
-        if (!sweeping && (!key.equals(p.key) || p.finishedAt == 0 || now - p.finishedAt >= PULL_SWEEP_EVERY_MS)) {
+        // Formato novo (achado agora ou confirmado pelo dono na tela): começa outra varredura já.
+        boolean newTarget = !p.fmts.containsAll(targets);
+        if ((!sweeping || newTarget) && (newTarget || !key.equals(p.key) || p.finishedAt == 0 || now - p.finishedAt >= PULL_SWEEP_EVERY_MS)) {
             p.key = key;
             p.fmts.clear();
             p.fmts.addAll(targets);
@@ -2035,7 +2053,7 @@ final class EnvioEngine {
                 checkStop();
                 long fmt = p.fmts.get(p.idx);
                 PullPage r = pullPage(fmt, p.offset, opts.pull);
-                if (r.works > 0 && r.format != null && !wantedFormat(r.format, opts.pull)) {
+                if (r.works > 0 && r.format != null && !userFormats.contains(fmt) && !wantedFormat(r.format, opts.pull)) {
                     // O número não é mais desse formato: esquece e descobre de novo na próxima olhada.
                     log("O formato " + fmt + " da MediocreScan agora traz " + (r.format.isEmpty() ? "obras misturadas" : r.format) + "; procurando os números de novo.");
                     p.formats.remove(fmt);
