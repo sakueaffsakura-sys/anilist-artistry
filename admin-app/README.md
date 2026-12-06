@@ -82,6 +82,19 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   {slots: [{id, name, cover, got, total, later, focus}], max}, `wheel-lote` {batch, works, added, batchMs}; `work-done`
   traz `wheel`. Parar conta ao site o que falta de cada obra aberta (`closeAll`). A revisão continua antes (uma obra por
   vez).
+- **Duas chaves, ritmo mais calmo e só alguns formatos (pedido do dono em 05/12):**
+  - Ajustes → "Chave reserva": quando a chave em uso leva 401, ela fica de lado 30 min e o envio passa para a outra;
+    com "pedidos demais"/bloqueio, a que levou a recusa descansa 10 min e a outra segue depois de 2 min. As duas
+    recusadas: o automático avisa e testa de novo sozinho a cada 15 min (não desliga). A tela (`engine.js`) também
+    troca de chave no 401. As chaves ficam só no celular e saem dos diagnósticos.
+  - Ritmo padrão v3: lotes de 5 capítulos, 8 s entre os pedidos do lote, pausa de 3 min, 20 s entre os outros
+    pedidos; recusa seguida espera 2, 5, 10, 15 e 30 min. Dá folga para bem mais de 15 obras por dia.
+  - O app é só para Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2 (`DEFAULT_FORMATS`, chave "Só Hentai, Shoujo…" nos
+    Ajustes): o automático puxa esses formatos inteiros, não descobre nem atualiza obras de outros formatos, e obra
+    de outro formato aberta da fila sai da fila (`finish`) e fica de fora na sessão. "Enviar agora" de uma obra
+    escolhida continua valendo para qualquer formato. O Explorar mostra só Shoujo, Shoujo 2, Yaoi, Yaoi 2 e Hentai
+    (e Listas/Leitura). "Yaoi 2"/"Hentai 2" vão ao site como Yaoi/Hentai.
+  - Erro no automático não o desliga mais: a tela religa em 1 min, e o vigia religa com o app fechado.
 - **Obras Shoujo e Shoujo 2 inteiras (pedido do dono em 03/12):** com "Puxar todas as obras Shoujo e Shoujo 2"
   (Ajustes, ligada por padrão; trabalho `{pull: ["shoujo"]}`, e trabalho guardado sem a opção também puxa), o automático
   lê `/obras/atualizadas-recentes?formato=N&offset=…` desses formatos, 6 páginas de 30 a cada olhada (10 min), e põe

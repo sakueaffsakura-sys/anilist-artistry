@@ -18,13 +18,14 @@
   state.auto = Object.assign({ on: true, review: true, discover: true, requests: true, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
-  // Ritmo: "cycle" (padrão: lote de 15 capítulos e pausa de 2 min) ou "safe" (1 pedido por minuto).
+  // Ritmo: "cycle" (padrão: lote de 5 capítulos e pausa de 3 min) ou "safe" (1 pedido por minuto).
   if (state.speed !== "safe") state.speed = "cycle";
   // Ciclo (pedido do dono em 16/11): 15 capítulos de uma vez, manda ao site e pausa 2 min. v2 troca os lotes de 5.
-  const CYCLE_DEFAULT = { batch: 15, gap: 33, batches: 1, pause: 120, v: 2 };
+  // v3 (05/12, pedido do dono): mais devagar para as chaves não caírem: 5 capítulos por lote e pausa de 3 min.
+  const CYCLE_DEFAULT = { batch: 5, gap: 33, batches: 1, pause: 180, v: 3 };
   const oldCycle = state.cycle || null;
   state.cycle = Object.assign({}, CYCLE_DEFAULT, oldCycle || {});
-  if (oldCycle && !(oldCycle.v >= 2)) Object.assign(state.cycle, { batch: 15, batches: 1, v: 2 });
+  if (oldCycle && !(oldCycle.v >= 3)) Object.assign(state.cycle, { batch: 5, batches: 1, pause: 180, v: 3 });
   const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (_) { /* sem armazenamento */ } };
   const host = (url) => { try { return new URL(url).host; } catch (_) { return url; } };
   /** 1234 → "1,2 mil" (mesmo jeito do site). */
@@ -94,6 +95,7 @@
     },
     now: () => Date.now(),
     mediocreToken: () => state.token,
+    mediocreToken2: () => state.token2 || "",
     site: {
       url: () => state.site || DEFAULT_SITE,
       headers: siteHeaders,
@@ -135,7 +137,7 @@
   function busy() { return engine.running || nativeRunning; }
   /** O serviço está no modo automático (fica ligado e decide sozinho o que enviar). */
   const autoRunning = () => nativeRunning && jobType === "auto";
-  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, session: state.session, supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY, speed: state.speed, cycle: state.cycle });
+  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, token2: state.token2 || "", session: state.session, supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY, speed: state.speed, cycle: state.cycle });
   async function nativeApiFetch(url) {
     const r = await Native.mediocreGet({ path: url.slice(API_ORIGIN.length), token: state.token });
     const body = typeof r.body === "string" ? r.body : "";
@@ -221,7 +223,7 @@
   /* ---------- utilidades ---------- */
   function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 3800); }
   function show(screen) { $("login").hidden = screen !== "login"; $("main").hidden = screen !== "main"; }
-  const redact = (text) => (state.token ? String(text).split(state.token).join("[REDACTED]") : String(text));
+  const redact = (text) => [state.token, state.token2].filter(Boolean).reduce((t, k) => t.split(k).join("[REDACTED]"), String(text));
   function openJson(title, data) {
     $("json-title").textContent = title;
     $("json-body").textContent = data == null ? "Nada para mostrar." : redact(JSON.stringify(data, null, 2));
@@ -281,8 +283,10 @@
 
   /* ---------- rotas (# para o botão voltar do Android funcionar) ---------- */
   const TABS = { explorar: "Explorar", buscar: "Buscar", fila: "Fila do site" };
-  const CHIPS = { explorar: [["destaques", "Destaques"], ["atualizadas", "Atualizadas"], ["novas", "Novas"], ["ia", "Com IA"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["recomendacoes", "Para você"], ["listas", "Listas"], ["leitura", "Leitura"]] };
-  let chip = { explorar: "destaques" };
+  // 05/12 (pedido do dono): o app é só para Shoujo, Shoujo 2, Yaoi, Yaoi 2 e Hentai; o Explorar mostra só esses formatos.
+  const FORMAT_CHIPS = ["shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
+  const CHIPS = { explorar: [["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
+  let chip = { explorar: "shoujo" };
   let current = { tab: "painel" };
   window.addEventListener("hashchange", route);
   function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
@@ -357,7 +361,7 @@
       } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
       else {
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
-        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || kind === "shoujo" || kind === "shoujo2";
+        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || FORMAT_CHIPS.includes(kind);
       }
       const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
       rows = rows.concat(fresh);
@@ -1238,7 +1242,12 @@
         }
         finishRun(`Envio parado. ${e.added} capítulo(s) enviados. A obra atual continua de onde parou na próxima vez.`, false, quiet, at); break;
       case "run-error":
-        if (e.auto) { state.auto.on = false; save(); finishRun(`Automático parou: ${e.message}`, true, quiet, at); break; }
+        // 05/12: o automático não fica desligado por erro; religa sozinho em 1 min (a chave é testada de novo).
+        if (e.auto) {
+          finishRun(`Automático parou: ${e.message} Religando sozinho em 1 min…`, true, quiet, at);
+          if (!quiet && state.auto.on && state.token) setTimeout(() => { if (state.auto.on && !busy()) startAuto(true); }, 60000);
+          break;
+        }
         finishRun(e.message, true, quiet, at); break;
     }
   }
@@ -1475,7 +1484,7 @@
     autoInfo = { idle: false, scanning: false, queue: autoInfo.queue, updates: 0, works: 0, added: 0, since: state.auto.since, pick: null, wheel: null, focus: focus || null };
     const a = state.auto;
     const ok = await startNative({ type: "auto", review: a.review !== false, discover: a.discover, requests: a.requests, wifiOnly: a.wifiOnly, chargingOnly: a.chargingOnly, firstPass: a.firstPass,
-      works: a.works, perWork: a.perWork, pull: a.pull !== false ? ["shoujo"] : [], focus: focus || null });
+      works: a.works, perWork: a.perWork, pull: a.pull !== false ? ["hentai", "shoujo", "yaoi"] : [], focus: focus || null });
     if (!ok) { state.auto.on = false; save(); toast("O Android não deixou ligar o automático. Tente de novo."); }
     else { setStatus("Ligando…"); if (!silent) toast("Automático ligado. Pode minimizar o app."); }
     renderAuto();
@@ -1630,7 +1639,7 @@
   function openSettings() {
     current = { tab: "ajustes" }; pickGroup = null;
     setView("settings", "Ajustes", true); navCurrent("");
-    $("token").value = state.token; $("site-url-2").value = state.site;
+    $("token").value = state.token; $("token2").value = state.token2 || ""; $("site-url-2").value = state.site;
     $("account").textContent = state.session && state.session.mode === "email" ? `Conectado como ${state.session.email}.` : "Conectado com código do painel.";
     $("app-version").textContent = `Versão ${window.BM_VERSION || "de teste"}. Envio ${NATIVE ? "nativo: continua com o app fechado" : "pela tela"}; o ritmo é o de Velocidade.`;
     $("open-battery").hidden = $("battery-hint").hidden = !NATIVE;
@@ -1707,7 +1716,7 @@
   $("open-battery").onclick = () => { if (Native) Native.openAppSettings().catch(() => toast("Abra Configurações → Aplicativos → BM Estúdio → Bateria.")); };
   $("form-settings").onsubmit = (e) => {
     e.preventDefault();
-    state.token = $("token").value.trim(); state.site = normalizeSite($("site-url-2").value) || DEFAULT_SITE;
+    state.token = $("token").value.trim(); state.token2 = $("token2").value.trim(); state.site = normalizeSite($("site-url-2").value) || DEFAULT_SITE;
     save(); $("token-card").hidden = Boolean(state.token); $("who").textContent = whoText();
     if (autoRunning()) applyToAuto("Ajustes salvos: o automático religa com a chave nova."); else toast("Ajustes salvos.");
   };
