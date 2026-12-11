@@ -7,8 +7,9 @@
 (function (root) {
   "use strict";
 
-  // Todas as rotas da API usam o domínio novo; o caminho continua o mesmo.
-  const API_HOSTS = ["https://api.mediocretoons.net"];
+  // Todas as rotas da API usam o domínio novo (dez/2026: back2.mediocrescan.com); o caminho continua o mesmo.
+  // deps.apiBase() troca o endereço (configurável na tela) se o site mudar de novo.
+  const API_HOSTS = ["https://back2.mediocrescan.com"];
   const CDN = "https://cdn.mediocrescan.com";
   // 5 capítulos por envio e 1 min 12 s de espera antes dos próximos 5.
   // apiGapMs: durante o envio, 1 pedido à API da MediocreScan por minuto (as páginas no CDN não contam).
@@ -118,14 +119,41 @@
 
     /** patient=true (envio): espera 1 min quando a API trava. false (navegação): avisa e não trava a tela. */
     let tokenIdx = 0;
+    const apiBase = () => (deps.apiBase ? deps.apiBase() : "") || API_HOSTS[apiIdx];
+    /**
+     * Login do Google/Firebase (dez/2026): troca a chave de renovação por um token novo (vence em 1 h), igual ao
+     * navegador. `force` renova mesmo com o token atual ainda válido (usado no 401). Devolve o token (JWT) ou "".
+     */
+    async function firebaseBearer(fb, force) {
+      if (!fb || !fb.apiKey || !fb.refreshToken) return "";
+      if (!force && fb.idToken && Number(fb.idExp) - deps.now() > 120000) return fb.idToken;
+      let r;
+      try {
+        r = await deps.fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(fb.apiKey)}`, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(fb.refreshToken)}`,
+        });
+      } catch (_) { return fb.idToken || ""; }
+      if (r.status === 400 || r.status === 401 || r.status === 403) throw new Fatal("A MediocreScan pediu login de novo. Entre de novo em Configurações.");
+      const j = await r.json().catch(() => ({}));
+      const id = j.id_token || j.access_token;
+      if (!id) return fb.idToken || "";
+      const next = { apiKey: fb.apiKey, refreshToken: j.refresh_token || fb.refreshToken, idToken: id,
+        idExp: deps.now() + (Number(j.expires_in) || 3600) * 1000, email: fb.email || "" };
+      try { if (deps.saveMediocreAuth) deps.saveMediocreAuth(next); } catch (_) { /* ok */ }
+      return id;
+    }
+
     async function mediocre(kind, path, patient) {
       if (patient === undefined) patient = true;
-      // Duas chaves (05/12): quando a em uso é recusada (401), passa para a outra (igual ao motor nativo).
       const clean = (t) => String(t || "").trim().replace(/^Bearer\s+/i, "");
-      const keys = [clean(deps.mediocreToken()), clean(deps.mediocreToken2 ? deps.mediocreToken2() : "")].filter((t, i, a) => t && a.indexOf(t) === i);
+      const fb = deps.mediocreAuth ? deps.mediocreAuth() : null;
+      const fbOn = Boolean(fb && fb.apiKey && fb.refreshToken);
+      // Duas chaves (05/12): quando a em uso é recusada (401), passa para a outra (só sem login do Firebase).
+      const keys = fbOn ? [] : [clean(deps.mediocreToken()), clean(deps.mediocreToken2 ? deps.mediocreToken2() : "")].filter((t, i, a) => t && a.indexOf(t) === i);
       if (tokenIdx >= keys.length) tokenIdx = 0;
-      let token = keys[tokenIdx] || "", switched = 0;
-      if (!token && kind === "api") throw new Fatal("Cole sua chave da MediocreScan nas configurações.");
+      let token = fbOn ? (kind === "api" ? await firebaseBearer(fb) : "") : keys[tokenIdx] || "", switched = 0, fbRetried = false;
+      if (!token && kind === "api") throw new Fatal(fbOn ? "Entre na MediocreScan: Configurações → Entrar na MediocreScan." : "Cole sua chave da MediocreScan nas configurações.");
       let netFails = 0;
       for (;;) {
         checkStop();
@@ -141,7 +169,7 @@
         if (kind === "api") { lastApiCall = deps.now(); savePace(); } else lastCdnCall = deps.now();
         let r;
         try {
-          r = await deps.fetch((kind === "cdn" ? CDN : API_HOSTS[apiIdx]) + path, {
+          r = await deps.fetch((kind === "cdn" ? CDN : apiBase()) + path, {
             headers: Object.assign({ Accept: "application/json" }, kind === "api" ? { Authorization: `Bearer ${token}` } : {}),
           });
         } catch (_) {
@@ -150,12 +178,18 @@
           await netRetry("da MediocreScan", netFails++, "sem conexão"); continue;
         }
         if (kind === "api" && r.status >= 520 && r.status <= 530 && apiIdx < API_HOSTS.length - 1) { apiIdx++; continue; }
-        if (r.status === 401 && kind === "api" && keys.length > 1 && switched < keys.length - 1) {
+        if (r.status === 401 && kind === "api" && fbOn && !fbRetried) {
+          // O token do login venceu no meio: renova uma vez e tenta de novo.
+          fbRetried = true; token = await firebaseBearer(fb, true);
+          if (token) continue;
+        }
+        if (r.status === 401 && kind === "api" && !fbOn && keys.length > 1 && switched < keys.length - 1) {
           switched++; tokenIdx = (tokenIdx + 1) % keys.length; token = keys[tokenIdx];
           emit({ type: "log", text: `A chave ${((tokenIdx + keys.length - 1) % keys.length) + 1} da MediocreScan foi recusada (401); usando a chave ${tokenIdx + 1}.` });
           continue;
         }
-        if (r.status === 401) throw new Fatal(keys.length > 1 ? "A MediocreScan recusou as duas chaves (401). Cole chaves novas nas configurações." : "A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações.");
+        if (r.status === 401) throw new Fatal(fbOn ? "A MediocreScan pediu login de novo. Entre em Configurações → Entrar na MediocreScan."
+          : keys.length > 1 ? "A MediocreScan recusou as duas chaves (401). Cole chaves novas nas configurações." : "A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações.");
         if (r.status === 429 || r.status === 403) {
           const body = String(await r.text().catch(() => "")).slice(0, 300);
           const blocked = /bloquead|blocked|banned/i.test(body);

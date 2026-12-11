@@ -66,9 +66,9 @@
     </header>
 
     <div id="token-card" class="card warn" hidden>
-      <p><strong>Falta a chave da MediocreScan.</strong> Cole a chave para ver e enviar as obras. Ela fica só neste celular.</p>
+      <p><strong>Falta entrar na MediocreScan.</strong> O site passou a pedir login com o Google. Entre em <strong>Ajustes → Entrar na MediocreScan</strong>. Você também pode colar uma chave aqui, se tiver.</p>
       <form id="form-token-inline" class="row">
-        <input id="token-inline" type="password" autocomplete="off" placeholder="Chave da MediocreScan" />
+        <input id="token-inline" type="password" autocomplete="off" placeholder="Chave da MediocreScan (opcional)" />
         <button class="btn primary" type="submit">Salvar</button>
       </form>
     </div>
@@ -341,12 +341,39 @@
       </section>
 
       <section class="set-group">
+        <h2 class="caption">Entrar na MediocreScan</h2>
+        <div class="stack card">
+          <p id="mauth-status" class="hint"></p>
+          <p class="hint">O site passou a pedir login com o Google (Firebase). Entre uma vez e o app renova o acesso sozinho a cada hora — você não cola mais token toda hora.</p>
+          <details id="mauth-help">
+            <summary>Como pegar o login (no computador)</summary>
+            <ol class="mauth-steps">
+              <li>No computador, abra <strong>laranjatoons.com</strong> e entre na sua conta.</li>
+              <li>Aperte <strong>F12</strong> e abra a aba <strong>Console</strong>.</li>
+              <li>Cole o texto abaixo, aperte Enter e copie a linha que começa com <code>{"apiKey"</code>.</li>
+            </ol>
+            <textarea id="mauth-snippet" rows="3" readonly spellcheck="false"></textarea>
+            <button type="button" class="btn ghost small" id="mauth-copy">Copiar o texto</button>
+          </details>
+          <label>Cole aqui o login (a linha que começa com {"apiKey")
+            <textarea id="mauth-input" rows="3" autocomplete="off" spellcheck="false" placeholder='{"apiKey":"...","refreshToken":"..."}'></textarea>
+          </label>
+          <div class="row">
+            <button type="button" class="btn primary" id="mauth-save">Entrar</button>
+            <button type="button" class="btn ghost" id="mauth-out" hidden>Sair do login</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-group">
         <h2 class="caption">Conta e chave</h2>
         <form id="form-settings" class="stack card">
-          <label>Chave da MediocreScan<input id="token" type="password" autocomplete="off" /></label>
+          <label>Chave da MediocreScan (opcional)<input id="token" type="password" autocomplete="off" /></label>
           <label>Chave reserva (opcional)<input id="token2" type="password" autocomplete="off" placeholder="Usada quando a primeira cair" /></label>
-          <p class="hint">Ficam guardadas só neste celular e vão somente para a MediocreScan. Quando uma chave cai (recusada ou bloqueada), o envio passa sozinho para a outra e testa a primeira de novo depois.</p>
+          <p class="hint">Opcional, só se você tiver uma chave direta. O login acima já basta. Ficam guardadas só neste celular.</p>
           <label>Endereço do site<input id="site-url-2" inputmode="url" spellcheck="false" /></label>
+          <label>Endereço da API da MediocreScan<input id="api-base" inputmode="url" spellcheck="false" placeholder="https://back2.mediocrescan.com" /></label>
+          <p class="hint">Normalmente não precisa mexer. Só troque se o site mudar de endereço de novo.</p>
           <p id="account" class="hint"></p>
           <button type="submit" class="btn primary">Salvar</button>
         </form>

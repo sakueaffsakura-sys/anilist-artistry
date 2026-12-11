@@ -267,6 +267,7 @@ public class EnvioService extends Service {
         @Override public void emit(Map<String, Object> event) { onEvent(event); }
         @Override public void savePace(long api, long pair, long lock) { store.savePace(api, pair, lock); }
         @Override public void saveSession(EnvioEngine.Session s) { store.saveSession(s.toMap()); }
+        @Override public void saveMediocreAuth(Map<String, Object> auth) { store.saveMauth(auth); }
         @Override public void moved(String origin) { store.saveSite(origin); }
         @Override public void workDone(int index) { store.advanceJob(index + 1); }
         @Override public EnvioEngine.Device device() { return readDevice(); }

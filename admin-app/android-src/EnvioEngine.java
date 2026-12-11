@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  * Os eventos têm os mesmos nomes e campos do engine.js, para a tela tratar os dois do mesmo jeito.
  */
 final class EnvioEngine {
-    static final String API = "https://api.mediocretoons.net";
+    static final String API = "https://back2.mediocrescan.com";
     static final String CDN = "https://cdn.mediocrescan.com";
     /** Capítulos por pedido ao site (máximo do site) e por lote no ritmo seguro. */
     static final int PER_SEND = 5;
@@ -212,6 +212,8 @@ final class EnvioEngine {
         /** Revisão das obras do site em andamento ou a última feita (para continuar depois de o app fechar). */
         default Map<String, Object> loadReview() { return null; }
         default void saveReview(Map<String, Object> review) { }
+        /** Login do Firebase renovado: guarda a nova chave de renovação e o token atual. */
+        default void saveMediocreAuth(Map<String, Object> auth) { }
         /** Formatos puxados inteiros: números dos formatos e a varredura (para continuar depois de o app fechar). */
         default Map<String, Object> loadPull() { return null; }
         default void savePull(Map<String, Object> pull) { }
@@ -326,6 +328,14 @@ final class EnvioEngine {
         String token;
         /** Chave reserva (05/12): quando a principal cai (401 ou recusa), o envio passa a usar esta. */
         String token2;
+        /** Endereço da API da MediocreScan (dez/2026 virou back2.mediocrescan.com); trocável se o site mudar de novo. */
+        String mediocreBase;
+        /** Login do Google/Firebase (dez/2026): chave de renovação, chave do app, token atual e quando vence, e-mail. */
+        String fbApiKey;
+        String fbRefresh;
+        volatile String fbIdToken;
+        volatile long fbIdExp;
+        String fbEmail;
         String supabaseUrl;
         String supabaseKey;
         volatile Session session;
@@ -350,6 +360,16 @@ final class EnvioEngine {
             c.site = Json.str(m.get("site"));
             c.token = Json.str(m.get("token"));
             c.token2 = Json.str(m.get("token2"));
+            c.mediocreBase = Json.str(m.get("mediocreApi"));
+            Map<String, Object> au = Json.obj(m.get("mauth"));
+            if (au != null) {
+                c.fbApiKey = Json.str(au.get("apiKey"));
+                c.fbRefresh = Json.str(au.get("refreshToken"));
+                c.fbIdToken = Json.str(au.get("idToken"));
+                c.fbEmail = Json.str(au.get("email"));
+                Long ex = Json.whole(au.get("idExp"));
+                c.fbIdExp = ex == null ? 0 : ex;
+            }
             c.supabaseUrl = Json.str(m.get("supabaseUrl"));
             c.supabaseKey = Json.str(m.get("supabaseKey"));
             c.session = Session.from(m.get("session"));
@@ -374,6 +394,14 @@ final class EnvioEngine {
             m.put("site", site);
             m.put("token", token);
             m.put("token2", token2);
+            m.put("mediocreApi", mediocreBase);
+            Map<String, Object> au = new LinkedHashMap<>();
+            au.put("apiKey", fbApiKey);
+            au.put("refreshToken", fbRefresh);
+            if (fbIdToken != null) au.put("idToken", fbIdToken);
+            if (fbIdExp > 0) au.put("idExp", fbIdExp);
+            if (fbEmail != null) au.put("email", fbEmail);
+            m.put("mauth", au);
             m.put("supabaseUrl", supabaseUrl);
             m.put("supabaseKey", supabaseKey);
             Session s = session;
@@ -837,6 +865,84 @@ final class EnvioEngine {
         return t.regionMatches(true, 0, "Bearer ", 0, 7) ? t.substring(7).trim() : t;
     }
 
+    /** Endereço da API da MediocreScan (padrão back2; pode ser trocado nas configurações se o site mudar de novo). */
+    private String api() {
+        String b = cfg == null ? null : cfg.mediocreBase;
+        return b == null || b.trim().isEmpty() ? API : b.trim().replaceAll("/+$", "");
+    }
+
+    /* ---------- login da MediocreScan (Google/Firebase, dez/2026) ---------- */
+
+    private final Object authLock = new Object();
+
+    boolean firebaseOn() { return cfg != null && notBlank(cfg.fbRefresh) && notBlank(cfg.fbApiKey); }
+
+    private static boolean notBlank(String v) { return v != null && !v.trim().isEmpty(); }
+
+    private Map<String, Object> mauthMap() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("apiKey", cfg.fbApiKey);
+        m.put("refreshToken", cfg.fbRefresh);
+        if (cfg.fbIdToken != null) m.put("idToken", cfg.fbIdToken);
+        if (cfg.fbIdExp > 0) m.put("idExp", cfg.fbIdExp);
+        if (cfg.fbEmail != null) m.put("email", cfg.fbEmail);
+        return m;
+    }
+
+    private static String enc(String v) {
+        try { return java.net.URLEncoder.encode(v == null ? "" : v, "UTF-8"); }
+        catch (java.io.UnsupportedEncodingException e) { return ""; }
+    }
+
+    /**
+     * Renova o token do login (vence em 1 h) trocando a chave de renovação por um token novo — o mesmo que o
+     * navegador faz para manter você logado. Guarda o token novo e a chave de renovação nova (ela pode mudar).
+     * `force` ignora o token atual (usado quando a API devolve 401 com um token que parecia válido).
+     */
+    private boolean refreshMediocreAuth(Http h, boolean force) {
+        if (!firebaseOn()) return false;
+        synchronized (authLock) {
+            if (!force && notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return true;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                checkStop();
+                Request rq = new Request();
+                rq.method = "POST";
+                rq.url = "https://securetoken.googleapis.com/v1/token?key=" + enc(cfg.fbApiKey.trim());
+                rq.headers.put("content-type", "application/x-www-form-urlencoded");
+                rq.headers.put("accept", "application/json");
+                rq.body = "grant_type=refresh_token&refresh_token=" + enc(cfg.fbRefresh.trim());
+                rq.timeoutMs = 30_000;
+                Response r;
+                try { r = h.send(rq); }
+                catch (IOException e) { pause(5_000); continue; }
+                if (r.status == 400 || r.status == 401 || r.status == 403) return false;
+                if (r.status < 200 || r.status >= 300) { pause(5_000); continue; }
+                Map<String, Object> j;
+                try { j = Json.obj(Json.parse(r.body)); } catch (Json.ParseError e) { return false; }
+                if (j == null) return false;
+                String id = Json.str(j.get("id_token"));
+                if (id == null) id = Json.str(j.get("access_token"));
+                if (id == null || id.isEmpty()) return false;
+                cfg.fbIdToken = id;
+                String nrt = Json.str(j.get("refresh_token"));
+                if (nrt != null && !nrt.isEmpty()) cfg.fbRefresh = nrt;
+                Long ttl = Json.whole(j.get("expires_in"));
+                cfg.fbIdExp = clock.now() + (ttl == null || ttl <= 0 ? 3600 : ttl) * 1000L;
+                try { host.saveMediocreAuth(mauthMap()); } catch (RuntimeException ignored) { /* best-effort */ }
+                emit("mauth", "mauth", mauthMap());
+                return true;
+            }
+            return false;
+        }
+    }
+
+    /** Garante um token válido do login antes de falar com a API (renova se faltar menos de 2 min para vencer). */
+    private void ensureFreshMediocreToken(Http h) {
+        if (!firebaseOn()) return;
+        if (notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return;
+        refreshMediocreAuth(h, false);
+    }
+
     private String[] tokens() {
         String a = clean(cfg.token), b = clean(cfg.token2);
         if (a.isEmpty()) { a = b; b = ""; }
@@ -847,6 +953,7 @@ final class EnvioEngine {
     int tokenIndex() { return tokenIdx; }
 
     private String token() {
+        if (firebaseOn()) return cfg.fbIdToken == null ? "" : cfg.fbIdToken.trim();
         String[] t = tokens();
         if (t[1].isEmpty()) tokenIdx = 0;
         // A chave em uso está descansando e a outra não: usa a outra.
@@ -882,15 +989,20 @@ final class EnvioEngine {
     }
 
     private Object mediocre(boolean api, String path, Http http) throws Soft {
-        if (api && token().isEmpty()) throw new Fatal("Cole sua chave da MediocreScan nas configurações.");
+        if (api) ensureFreshMediocreToken(http);
+        if (api && token().isEmpty()) throw new Fatal(firebaseOn()
+            ? "Entre na MediocreScan: Configurações → Entrar na MediocreScan."
+            : "Cole sua chave da MediocreScan nas configurações.");
         int netFails = 0;
+        boolean reauthed = false;
         for (;;) {
             checkStop();
             slot(api, false);
+            if (api) ensureFreshMediocreToken(http);
             String token = token();
             Response r;
             try {
-                r = http.send(get((api ? API : CDN) + path, api ? token : null));
+                r = http.send(get((api ? api() : CDN) + path, api ? token : null));
             } catch (IOException e) {
                 checkStop();
                 netRetry("da MediocreScan", netFails++, timeoutText(e));
@@ -898,6 +1010,11 @@ final class EnvioEngine {
             }
             checkStop();
             if (api && r.status == 401) {
+                if (firebaseOn()) {
+                    // O token do login venceu no meio: renova uma vez e tenta de novo.
+                    if (!reauthed && refreshMediocreAuth(http, true)) { reauthed = true; continue; }
+                    throw new Fatal("A MediocreScan pediu login de novo. Entre em Configurações → Entrar na MediocreScan.");
+                }
                 if (switchToken("chave recusada, 401", TOKEN_REST_MS)) continue;
                 throw new Fatal(tokens()[1].isEmpty()
                     ? "A MediocreScan recusou sua chave (401). Cole uma chave nova nas configurações."
@@ -948,9 +1065,10 @@ final class EnvioEngine {
      */
     Response uiGet(String path, String bearer) throws IOException {
         slot(true, true);
+        if (firebaseOn()) { ensureFreshMediocreToken(uiHttp); return uiHttp.send(get(api() + path, token())); }
         // A tela manda a chave principal: usa a que o envio está usando agora (pode ser a reserva).
         String b = clean(bearer);
-        return uiHttp.send(get(API + path, b.isEmpty() || b.equals(clean(cfg.token)) || b.equals(clean(cfg.token2)) ? token() : b));
+        return uiHttp.send(get(api() + path, b.isEmpty() || b.equals(clean(cfg.token)) || b.equals(clean(cfg.token2)) ? token() : b));
     }
 
     /* ---------- sessão do site ---------- */
