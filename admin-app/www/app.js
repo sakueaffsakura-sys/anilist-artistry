@@ -14,6 +14,9 @@
   let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
   // dez/2026: a API da MediocreScan virou back2; o login virou Google/Firebase. apiOrigin() é o endereço (trocável).
   const BACK2 = "https://back2.mediocrescan.com";
+  // Login do Firebase da MediocreScan (mesma config pública que o site laranjatoons.com usa no navegador).
+  const FB_API_KEY = "AIzaSyDzXUgYSIufCktrf9VXKwoAKsqri5m80j4";
+  const FB_SIGNIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword";
   const apiOrigin = () => (state.mediocreApi && state.mediocreApi.trim()) || BACK2;
   const hasKey = () => Boolean(state.token || (state.mauth && state.mauth.refreshToken));
   const MAUTH_SNIPPET = "(async()=>{try{const pick=o=>{try{return o&&o.stsTokenManager&&o.stsTokenManager.refreshToken?{apiKey:o.apiKey,refreshToken:o.stsTokenManager.refreshToken,email:o.email||''}:null}catch(e){return null}};let r=null;for(const k in localStorage){if(k.indexOf('firebase:authUser:')===0){r=pick(JSON.parse(localStorage[k]));if(r)break}}if(!r){const rows=await new Promise(res=>{const q=indexedDB.open('firebaseLocalStorageDb');q.onsuccess=()=>{try{const t=q.result.transaction('firebaseLocalStorage','readonly').objectStore('firebaseLocalStorage').getAll();t.onsuccess=()=>res(t.result||[]);t.onerror=()=>res([])}catch(e){res([])}};q.onerror=()=>res([])});for(const row of rows){r=pick(row&&row.value);if(r)break}}if(r){console.log('COPIE A LINHA ABAIXO:');console.log(JSON.stringify(r))}else console.log('Nao achei o login. Confirme que esta logado em laranjatoons.com nesta aba.')}catch(e){console.log('Erro:',e)}})();";
@@ -1764,7 +1767,7 @@
     current = { tab: "ajustes" }; pickGroup = null;
     setView("settings", "Ajustes", true); navCurrent("");
     $("token").value = state.token; $("token2").value = state.token2 || ""; $("site-url-2").value = state.site;
-    $("api-base").value = state.mediocreApi || ""; $("mauth-input").value = ""; try { $("mauth-snippet").value = MAUTH_SNIPPET; } catch (_) { /* ok */ } renderMauth();
+    $("api-base").value = state.mediocreApi || ""; $("mauth-input").value = ""; $("mauth-pass").value = ""; $("mauth-email").value = (state.mauth && state.mauth.email) || ""; try { $("mauth-snippet").value = MAUTH_SNIPPET; } catch (_) { /* ok */ } renderMauth();
     $("account").textContent = state.session && state.session.mode === "email" ? `Conectado como ${state.session.email}.` : "Conectado com código do painel.";
     $("app-version").textContent = `Versão ${window.BM_VERSION || "de teste"}. Envio ${NATIVE ? "nativo: continua com o app fechado" : "pela tela"}; o ritmo é o de Velocidade.`;
     $("open-battery").hidden = $("battery-hint").hidden = !NATIVE;
@@ -1851,6 +1854,45 @@
     const st = $("mauth-status"); if (st) st.textContent = on ? `Você entrou${m.email ? ` como ${m.email}` : ""}. O app renova o acesso sozinho.` : "Você ainda não entrou na MediocreScan.";
     const out = $("mauth-out"); if (out) out.hidden = !on;
   }
+  /** Login direto por e-mail e senha (dentro do app): fala com o Firebase da MediocreScan e guarda o acesso. */
+  async function mediocreLogin(email, password) {
+    const key = (state.mauth && state.mauth.apiKey) || FB_API_KEY;
+    let res, j;
+    try {
+      res = await fetch(FB_SIGNIN + "?key=" + encodeURIComponent(key), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: email, password: password, returnSecureToken: true })
+      });
+      j = await res.json().catch(() => null);
+    } catch (e) { throw new Error("Sem internet ou a MediocreScan não respondeu."); }
+    if (!res.ok || !j || !j.refreshToken) {
+      const code = ((j && j.error && j.error.message) || "").split(" ")[0];
+      const map = {
+        EMAIL_NOT_FOUND: "E-mail não encontrado.",
+        INVALID_PASSWORD: "Senha errada.",
+        INVALID_LOGIN_CREDENTIALS: "E-mail ou senha errados.",
+        INVALID_EMAIL: "E-mail inválido.",
+        MISSING_PASSWORD: "Digite a senha.",
+        USER_DISABLED: "Essa conta está desativada.",
+        TOO_MANY_ATTEMPTS_TRY_LATER: "Muitas tentativas. Espere um pouco e tente de novo."
+      };
+      throw new Error(map[code] || ("Não deu para entrar" + (code ? ` (${code})` : ".")));
+    }
+    const ttl = Number(j.expiresIn) || 3600;
+    adoptMauth({ apiKey: key, refreshToken: j.refreshToken, idToken: j.idToken || "", idExp: Date.now() + ttl * 1000, email: j.email || email }, false);
+  }
+  $("mauth-login").onclick = async () => {
+    const email = $("mauth-email").value.trim(), pass = $("mauth-pass").value;
+    if (!email || !pass) { toast("Digite o e-mail e a senha."); return; }
+    const btn = $("mauth-login"), old = btn.textContent; btn.disabled = true; btn.textContent = "Entrando...";
+    try {
+      await mediocreLogin(email, pass);
+      $("mauth-pass").value = ""; $("token-card").hidden = hasKey(); renderMauth();
+      toast("Login feito! O app renova o acesso sozinho.");
+      if (autoRunning()) applyToAuto("Login feito: o automático religa com ele.");
+    } catch (e) { toast(String((e && e.message) || e)); }
+    finally { btn.disabled = false; btn.textContent = old; }
+  };
   $("mauth-save").onclick = () => {
     const p = parseLogin($("mauth-input").value);
     if (!p) { toast('Não reconheci o login. Cole a linha que começa com {"apiKey".'); return; }

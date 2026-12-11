@@ -344,9 +344,17 @@
         <h2 class="caption">Entrar na MediocreScan</h2>
         <div class="stack card">
           <p id="mauth-status" class="hint"></p>
-          <p class="hint">O site passou a pedir login com o Google (Firebase). Entre uma vez e o app renova o acesso sozinho a cada hora — você não cola mais token toda hora.</p>
-          <details id="mauth-help">
-            <summary>Como pegar o login (no computador)</summary>
+          <p class="hint">Entre com o mesmo e-mail e senha da MediocreScan. O app renova o acesso sozinho a cada hora — você não cola mais token toda hora.</p>
+          <label>E-mail<input id="mauth-email" type="email" inputmode="email" autocomplete="username" spellcheck="false" placeholder="seu@email.com" /></label>
+          <label>Senha<input id="mauth-pass" type="password" autocomplete="current-password" placeholder="Senha" /></label>
+          <div class="row">
+            <button type="button" class="btn primary" id="mauth-login">Entrar</button>
+            <button type="button" class="btn ghost" id="mauth-out" hidden>Sair do login</button>
+          </div>
+          <p class="hint">Só entra pelo Google e não tem senha? Abra <strong>laranjatoons.com/entrar</strong> → "Esqueci minha senha" uma vez para criar uma senha, depois use ela aqui.</p>
+          <details id="mauth-adv">
+            <summary>Outro jeito: colar o login (avançado)</summary>
+            <p class="hint">Serve se o login por e-mail não funcionar. Pegue o login no computador:</p>
             <ol class="mauth-steps">
               <li>No computador, abra <strong>laranjatoons.com</strong> e entre na sua conta.</li>
               <li>Aperte <strong>F12</strong> e abra a aba <strong>Console</strong>.</li>
@@ -354,14 +362,11 @@
             </ol>
             <textarea id="mauth-snippet" rows="3" readonly spellcheck="false"></textarea>
             <button type="button" class="btn ghost small" id="mauth-copy">Copiar o texto</button>
+            <label>Cole aqui o login (a linha que começa com {"apiKey")
+              <textarea id="mauth-input" rows="3" autocomplete="off" spellcheck="false" placeholder='{"apiKey":"...","refreshToken":"..."}'></textarea>
+            </label>
+            <button type="button" class="btn ghost" id="mauth-save">Entrar colando o login</button>
           </details>
-          <label>Cole aqui o login (a linha que começa com {"apiKey")
-            <textarea id="mauth-input" rows="3" autocomplete="off" spellcheck="false" placeholder='{"apiKey":"...","refreshToken":"..."}'></textarea>
-          </label>
-          <div class="row">
-            <button type="button" class="btn primary" id="mauth-save">Entrar</button>
-            <button type="button" class="btn ghost" id="mauth-out" hidden>Sair do login</button>
-          </div>
         </div>
       </section>
 
