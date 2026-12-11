@@ -194,6 +194,32 @@ public class EstudioPlugin extends Plugin {
         }, "estudio-tela-api").start();
     }
 
+    /** Login por e-mail e senha, feito no nativo (sem CORS). Devolve {status, body}; a tela lê o token/refresh. */
+    @PluginMethod
+    public void mediocreLogin(final PluginCall call) {
+        final String base = call.getString("base", "");
+        final String email = call.getString("email", "");
+        final String senha = call.getString("senha", "");
+        if (email == null || email.isEmpty() || senha == null || senha.isEmpty()) {
+            call.reject("Digite o e-mail e a senha.");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    EnvioEngine.Response r = EnvioService.uiLogin(base, email, senha);
+                    JSObject o = new JSObject();
+                    o.put("status", r.status);
+                    o.put("body", r.body);
+                    call.resolve(o);
+                } catch (Exception e) {
+                    call.reject("Sem conexão com a MediocreScan. Confira a internet do celular.");
+                }
+            }
+        }, "estudio-login").start();
+    }
+
     /* ---------- modo antigo (a tela envia; o serviço só mostra a notificação) ---------- */
 
     @PluginMethod

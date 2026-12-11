@@ -715,6 +715,22 @@ public class EnvioService extends Service {
         return new HttpConn(null).send(rq);
     }
 
+    /** Login por e-mail e senha (feito no nativo para não esbarrar em CORS). Devolve a resposta crua; a tela lê. */
+    static EnvioEngine.Response uiLogin(String base, String email, String senha) throws IOException {
+        String b = base == null || base.trim().isEmpty() ? EnvioEngine.API : base.trim().replaceAll("/+$", "");
+        EnvioEngine.Request rq = new EnvioEngine.Request();
+        rq.method = "POST";
+        rq.url = b + "/auth/login";
+        rq.headers.put("content-type", "application/json");
+        rq.headers.put("accept", "application/json");
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("email", email);
+        body.put("senha", senha);
+        rq.body = Json.stringify(body);
+        rq.timeoutMs = 30_000;
+        return new HttpConn(null).send(rq);
+    }
+
     /** Android 15: fim do tempo permitido em segundo plano (não deve acontecer com "uso especial"). */
     public void onTimeout(int startId, int fgsType) {
         EnvioEngine e = engine;

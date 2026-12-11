@@ -358,12 +358,12 @@
             <ol class="mauth-steps">
               <li>No computador, abra <strong>laranjatoons.com</strong> e entre na sua conta.</li>
               <li>Aperte <strong>F12</strong> e abra a aba <strong>Console</strong>.</li>
-              <li>Cole o texto abaixo, aperte Enter e copie a linha que começa com <code>{"apiKey"</code>.</li>
+              <li>Cole o texto abaixo, aperte Enter e copie a linha longa que aparecer (é a sua chave de renovação).</li>
             </ol>
             <textarea id="mauth-snippet" rows="3" readonly spellcheck="false"></textarea>
             <button type="button" class="btn ghost small" id="mauth-copy">Copiar o texto</button>
-            <label>Cole aqui o login (a linha que começa com {"apiKey")
-              <textarea id="mauth-input" rows="3" autocomplete="off" spellcheck="false" placeholder='{"apiKey":"...","refreshToken":"..."}'></textarea>
+            <label>Cole aqui a chave de renovação
+              <textarea id="mauth-input" rows="3" autocomplete="off" spellcheck="false" placeholder="Cole aqui a linha longa que o texto mostrou"></textarea>
             </label>
             <button type="button" class="btn ghost" id="mauth-save">Entrar colando o login</button>
           </details>
@@ -377,7 +377,7 @@
           <label>Chave reserva (opcional)<input id="token2" type="password" autocomplete="off" placeholder="Usada quando a primeira cair" /></label>
           <p class="hint">Opcional, só se você tiver uma chave direta. O login acima já basta. Ficam guardadas só neste celular.</p>
           <label>Endereço do site<input id="site-url-2" inputmode="url" spellcheck="false" /></label>
-          <label>Endereço da API da MediocreScan<input id="api-base" inputmode="url" spellcheck="false" placeholder="https://back2.mediocrescan.com" /></label>
+          <label>Endereço da API da MediocreScan<input id="api-base" inputmode="url" spellcheck="false" placeholder="https://api.laranjatoons.com" /></label>
           <p class="hint">Normalmente não precisa mexer. Só troque se o site mudar de endereço de novo.</p>
           <p id="account" class="hint"></p>
           <button type="submit" class="btn primary">Salvar</button>

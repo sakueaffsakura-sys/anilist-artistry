@@ -7,10 +7,10 @@
 (function (root) {
   "use strict";
 
-  // Todas as rotas da API usam o domínio novo (dez/2026: back2.mediocrescan.com); o caminho continua o mesmo.
+  // Rotas da API no backend do site (dez/2026: api.laranjatoons.com); o caminho continua o mesmo.
   // deps.apiBase() troca o endereço (configurável na tela) se o site mudar de novo.
-  const API_HOSTS = ["https://back2.mediocrescan.com"];
-  const CDN = "https://cdn.mediocrescan.com";
+  const API_HOSTS = ["https://api.laranjatoons.com"];
+  const CDN = "https://cdn.laranjatoons.com";
   // 5 capítulos por envio e 1 min 12 s de espera antes dos próximos 5.
   // apiGapMs: durante o envio, 1 pedido à API da MediocreScan por minuto (as páginas no CDN não contam).
   // Recusa seguida: 1, 2, 5, 10 e depois 15 min (até 12 vezes). Queda de conexão: esperas crescentes (~22 min).
@@ -120,26 +120,39 @@
     /** patient=true (envio): espera 1 min quando a API trava. false (navegação): avisa e não trava a tela. */
     let tokenIdx = 0;
     const apiBase = () => (deps.apiBase ? deps.apiBase() : "") || API_HOSTS[apiIdx];
+    // Lê o campo "exp" (segundos) de dentro do token JWT e devolve em ms; 0 se não der para ler.
+    function jwtExpMs(jwt) {
+      try {
+        const p = String(jwt || "").split(".");
+        if (p.length < 2) return 0;
+        let b = p[1].replace(/-/g, "+").replace(/_/g, "/");
+        while (b.length % 4) b += "=";
+        const o = JSON.parse(decodeURIComponent(escape(atob(b))));
+        return o && Number(o.exp) > 0 ? Number(o.exp) * 1000 : 0;
+      } catch (_) { return 0; }
+    }
     /**
-     * Login do Google/Firebase (dez/2026): troca a chave de renovação por um token novo (vence em 1 h), igual ao
-     * navegador. `force` renova mesmo com o token atual ainda válido (usado no 401). Devolve o token (JWT) ou "".
+     * Renova o token de acesso em <api>/auth/refresh trocando a chave de renovação por um token novo, igual ao
+     * site. `force` renova mesmo com o token atual ainda válido (usado no 401). Devolve o token (JWT) ou "".
      */
     async function firebaseBearer(fb, force) {
-      if (!fb || !fb.apiKey || !fb.refreshToken) return "";
+      if (!fb || !fb.refreshToken) return "";
       if (!force && fb.idToken && Number(fb.idExp) - deps.now() > 120000) return fb.idToken;
       let r;
       try {
-        r = await deps.fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(fb.apiKey)}`, {
-          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(fb.refreshToken)}`,
+        r = await deps.fetch(apiBase() + "/auth/refresh", {
+          method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ refresh_token: fb.refreshToken }),
         });
       } catch (_) { return fb.idToken || ""; }
       if (r.status === 400 || r.status === 401 || r.status === 403) throw new Fatal("A MediocreScan pediu login de novo. Entre de novo em Configurações.");
       const j = await r.json().catch(() => ({}));
-      const id = j.id_token || j.access_token;
+      const d = (j && j.data) || j || {};
+      const id = j.token || j.access_token || d.token || d.access_token;
       if (!id) return fb.idToken || "";
-      const next = { apiKey: fb.apiKey, refreshToken: j.refresh_token || fb.refreshToken, idToken: id,
-        idExp: deps.now() + (Number(j.expires_in) || 3600) * 1000, email: fb.email || "" };
+      const exp = jwtExpMs(id);
+      const next = { refreshToken: j.refresh_token || d.refresh_token || fb.refreshToken, idToken: id,
+        idExp: exp > 0 ? exp : deps.now() + 50 * 60000, email: fb.email || "" };
       try { if (deps.saveMediocreAuth) deps.saveMediocreAuth(next); } catch (_) { /* ok */ }
       return id;
     }
@@ -148,8 +161,8 @@
       if (patient === undefined) patient = true;
       const clean = (t) => String(t || "").trim().replace(/^Bearer\s+/i, "");
       const fb = deps.mediocreAuth ? deps.mediocreAuth() : null;
-      const fbOn = Boolean(fb && fb.apiKey && fb.refreshToken);
-      // Duas chaves (05/12): quando a em uso é recusada (401), passa para a outra (só sem login do Firebase).
+      const fbOn = Boolean(fb && fb.refreshToken);
+      // Duas chaves (05/12): quando a em uso é recusada (401), passa para a outra (só sem login do site).
       const keys = fbOn ? [] : [clean(deps.mediocreToken()), clean(deps.mediocreToken2 ? deps.mediocreToken2() : "")].filter((t, i, a) => t && a.indexOf(t) === i);
       if (tokenIdx >= keys.length) tokenIdx = 0;
       let token = fbOn ? (kind === "api" ? await firebaseBearer(fb) : "") : keys[tokenIdx] || "", switched = 0, fbRetried = false;
