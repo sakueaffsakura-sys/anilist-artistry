@@ -202,6 +202,8 @@ final class EnvioStore {
         b.append(",\"job\":").append(job == null ? "null" : job);
         String session = prefs.getString("session", null);
         b.append(",\"session\":").append(session == null ? "null" : session);
+        String mauth = prefs.getString("mauth", null);
+        b.append(",\"mauth\":").append(mauth == null ? "null" : mauth);
         b.append(",\"stats\":").append(Json.stringify(loadStats()));
         b.append(",\"events\":[");
         boolean first = true;
@@ -252,6 +254,17 @@ final class EnvioStore {
         prefs.edit().putString("session", Json.stringify(session)).apply();
         Map<String, Object> c = loadConfig();
         if (c != null) { c.put("session", session); saveConfig(c); }
+    }
+
+    /** Login do Firebase (chave de renovação + token atual): guarda à parte e dentro da config guardada. */
+    synchronized void saveMauth(Map<String, Object> mauth) {
+        prefs.edit().putString("mauth", Json.stringify(mauth)).apply();
+        Map<String, Object> c = loadConfig();
+        if (c != null) { c.put("mauth", mauth); saveConfig(c); }
+    }
+
+    synchronized Map<String, Object> loadMauth() {
+        try { return Json.obj(Json.parse(prefs.getString("mauth", "null"))); } catch (Json.ParseError e) { return null; }
     }
 
     synchronized void saveSite(String origin) {

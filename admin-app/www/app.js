@@ -11,7 +11,12 @@
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k != null && n.append(k)); return n; };
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (_) { return {}; } };
-  let state = Object.assign({ site: DEFAULT_SITE, token: "", session: null, font: 17 }, load());
+  let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
+  // dez/2026: a API da MediocreScan virou back2; o login virou Google/Firebase. apiOrigin() é o endereço (trocável).
+  const BACK2 = "https://back2.mediocrescan.com";
+  const apiOrigin = () => (state.mediocreApi && state.mediocreApi.trim()) || BACK2;
+  const hasKey = () => Boolean(state.token || (state.mauth && state.mauth.refreshToken));
+  const MAUTH_SNIPPET = "(async()=>{try{const pick=o=>{try{return o&&o.stsTokenManager&&o.stsTokenManager.refreshToken?{apiKey:o.apiKey,refreshToken:o.stsTokenManager.refreshToken,email:o.email||''}:null}catch(e){return null}};let r=null;for(const k in localStorage){if(k.indexOf('firebase:authUser:')===0){r=pick(JSON.parse(localStorage[k]));if(r)break}}if(!r){const rows=await new Promise(res=>{const q=indexedDB.open('firebaseLocalStorageDb');q.onsuccess=()=>{try{const t=q.result.transaction('firebaseLocalStorage','readonly').objectStore('firebaseLocalStorage').getAll();t.onsuccess=()=>res(t.result||[]);t.onerror=()=>res([])}catch(e){res([])}};q.onerror=()=>res([])});for(const row of rows){r=pick(row&&row.value);if(r)break}}if(r){console.log('COPIE A LINHA ABAIXO:');console.log(JSON.stringify(r))}else console.log('Nao achei o login. Confirme que esta logado em laranjatoons.com nesta aba.')}catch(e){console.log('Erro:',e)}})();";
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
@@ -87,7 +92,7 @@
   const engine = BMEngine.createEngine({
     // Sem resposta em tempo: conta como falha de conexão e tenta de novo (antes um pedido travado parava o envio para sempre).
     // Durante um envio nativo, pedidos da tela à API entram na mesma fila de 1 por minuto do serviço.
-    fetch: (url, init) => (nativeRunning && String(url).startsWith(API_ORIGIN) ? nativeApiFetch(String(url)) : withTimeout(fetch(url, init), /mediocre-ingest/.test(String(url)) ? 120000 : 45000)),
+    fetch: (url, init) => (nativeRunning && String(url).startsWith(apiOrigin()) ? nativeApiFetch(String(url)) : withTimeout(fetch(url, init), /mediocre-ingest/.test(String(url)) ? 120000 : 45000)),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     pace: {
       load: () => { try { return JSON.parse(localStorage.getItem("bm-estudio-pace") || "null"); } catch (_) { return null; } },
@@ -96,6 +101,10 @@
     now: () => Date.now(),
     mediocreToken: () => state.token,
     mediocreToken2: () => state.token2 || "",
+    apiBase: () => apiOrigin(),
+    // Login do Google/Firebase (dez/2026): o motor renova o token sozinho e devolve o novo aqui.
+    mediocreAuth: () => state.mauth,
+    saveMediocreAuth: (m) => adoptMauth(m, true),
     site: {
       url: () => state.site || DEFAULT_SITE,
       headers: siteHeaders,
@@ -131,7 +140,7 @@
   // No celular o envio roda no serviço em primeiro plano (continua com o app fechado). A tela recebe os
   // eventos ao vivo e, ao reabrir, busca os que perdeu pelo número de sequência.
   const NATIVE = Boolean(Native);
-  const API_ORIGIN = "https://api.mediocretoons.net";
+  // endereço da API: apiOrigin() (definido acima, padrão back2).
   const SEQ_KEY = "bm-estudio-seq";
   const TERMINAL = new Set(["run-done", "run-stopped", "run-error", "chapters-done"]);
   let lastSeq = (() => { try { return Number(localStorage.getItem(SEQ_KEY)) || 0; } catch (_) { return 0; } })();
@@ -139,9 +148,9 @@
   function busy() { return engine.running || nativeRunning; }
   /** O serviço está no modo automático (fica ligado e decide sozinho o que enviar). */
   const autoRunning = () => nativeRunning && jobType === "auto";
-  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, token2: state.token2 || "", session: state.session, supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY, speed: state.speed, cycle: state.cycle });
+  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, token2: state.token2 || "", mediocreApi: state.mediocreApi || "", mauth: state.mauth || null, session: state.session, supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY, speed: state.speed, cycle: state.cycle });
   async function nativeApiFetch(url) {
-    const r = await Native.mediocreGet({ path: url.slice(API_ORIGIN.length), token: state.token });
+    const r = await Native.mediocreGet({ path: url.slice(apiOrigin().length), token: state.token });
     const body = typeof r.body === "string" ? r.body : "";
     return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: { get: () => null }, json: async () => JSON.parse(body), text: async () => body };
   }
@@ -153,6 +162,30 @@
     state.session = Object.assign({}, cur, s); save();
     return true;
   }
+  /** Login do Firebase renovado (pelo motor) ou colado pela tela: guarda o mais novo (o token muda a cada hora). */
+  function adoptMauth(m, fromRefresh) {
+    if (!m || !m.apiKey || !m.refreshToken) return false;
+    const cur = state.mauth;
+    if (fromRefresh && cur && cur.refreshToken === m.refreshToken && Number(m.idExp || 0) <= Number(cur.idExp || 0)) return false;
+    state.mauth = { apiKey: m.apiKey, refreshToken: m.refreshToken, idToken: m.idToken || (cur && cur.idToken) || "",
+      idExp: Number(m.idExp) || (cur && cur.idExp) || 0, email: m.email || (cur && cur.email) || "" };
+    save();
+    return true;
+  }
+  /** Reconhece o login colado: JSON {apiKey, refreshToken} ou "apiKey refreshToken". */
+  function parseLogin(text) {
+    const t = String(text || "").trim();
+    if (!t) return null;
+    let o = null;
+    try { o = JSON.parse(t); } catch (_) { /* tenta outros formatos */ }
+    if (o && typeof o === "object") {
+      const apiKey = o.apiKey || o.api_key || o.key, refreshToken = o.refreshToken || o.refresh_token || o.refresh;
+      if (apiKey && refreshToken) return { apiKey: String(apiKey).trim(), refreshToken: String(refreshToken).trim(), email: o.email || "" };
+    }
+    const m = t.match(/(AIza[0-9A-Za-z_\-]{20,})[\s"':|,]+([A-Za-z0-9_\-]{20,})/);
+    if (m) return { apiKey: m[1], refreshToken: m[2], email: "" };
+    return null;
+  }
   function showRunning() {
     $("sender").hidden = false; $("sender-idle").hidden = true; $("sender-run").hidden = false; $("send-all").hidden = true; $("resume-card").hidden = true;
   }
@@ -161,6 +194,7 @@
     lastSeq = e.seq;
     try { localStorage.setItem(SEQ_KEY, String(lastSeq)); } catch (_) { /* ok */ }
     if (e.type === "session") { adoptSession(e.session); return; }
+    if (e.type === "mauth") { adoptMauth(e.mauth, true); return; }
     if (e.type === "site-moved") {
       if (e.origin) { state.site = e.origin; save(); $("site-url").value = e.origin; if (state.session) $("who").textContent = whoText(); }
       return;
@@ -187,6 +221,7 @@
         const r = await Native.events({ since: lastSeq });
         if (typeof r.seq === "number" && r.seq < lastSeq) { lastSeq = 0; } // dados do app apagados: recomeça a contagem
         if (r.session) adoptSession(r.session);
+        if (r.mauth) adoptMauth(r.mauth, true);
         if (r.stats && typeof r.stats === "object") { nativeStats = r.stats; renderDays(); if (!$("view-panel").hidden) renderSentToday(); }
         const fresh = (r.events || []).filter((e) => e && e.seq > lastSeq).sort((a, b) => a.seq - b.seq);
         if (fresh.length) fresh.forEach(handleNative);
@@ -382,7 +417,7 @@
   async function loadPage() {
     if (loading) return;
     const tab = current.tab;
-    if (!state.token && tab !== "fila") { $("token-card").hidden = false; empty("Cole a chave da MediocreScan para ver as obras."); return; }
+    if (!hasKey() && tab !== "fila") { $("token-card").hidden = false; empty("Entre na MediocreScan (Ajustes) para ver as obras."); return; }
     loading = true; $("more").hidden = true; $("list-empty").hidden = true; $("list-meta").textContent = "Carregando…";
     try {
       let works = [], pageable = false;
@@ -619,7 +654,7 @@
   }
   function queueChapter(c) {
     if (!work || !c.id || onSite(c)) return;
-    if (!state.token) { toast("Cole a chave da MediocreScan primeiro."); return; }
+    if (!hasKey()) { toast("Entre na MediocreScan primeiro (Ajustes)."); return; }
     if (busy() && chapterJob === null) { toast("Espere o envio atual terminar para enviar capítulos soltos."); return; }
     capState[c.id] = "queued"; capQueue.push({ workId: work.id, title: work.title, capId: c.id });
     renderChapters(); pumpChapters();
@@ -817,7 +852,7 @@
     catch (e) { toast(e.message); }
   };
   async function searchPick(text) {
-    if (!state.token) { $("pick-meta").textContent = "Cole a chave da MediocreScan para procurar a obra."; $("token-card").hidden = false; return; }
+    if (!hasKey()) { $("pick-meta").textContent = "Entre na MediocreScan (Ajustes) para procurar a obra."; $("token-card").hidden = false; return; }
     const g = pickGroup; if (!g) return;
     $("pick-list").innerHTML = ""; $("pick-empty").hidden = true; $("pick-meta").textContent = "Procurando na MediocreScan…";
     try {
@@ -1052,7 +1087,7 @@
   };
   let queueLeft = 0, countdown = null, fetchNote = "", sendingId = null;
   async function startRun(list) {
-    if (!state.token) { toast("Cole a chave da MediocreScan primeiro."); $("token-card").hidden = false; return; }
+    if (!hasKey()) { toast("Entre na MediocreScan primeiro (Ajustes)."); $("token-card").hidden = false; return; }
     if (busy()) return addToQueue(list);
     queueLeft = list.length;
     $("sender").hidden = false; $("sender-idle").hidden = true; $("sender-run").hidden = false; $("log").innerHTML = "";
@@ -1312,7 +1347,7 @@
         // 05/12: o automático não fica desligado por erro; religa sozinho em 1 min (a chave é testada de novo).
         if (e.auto) {
           finishRun(`Automático parou: ${e.message} Religando sozinho em 1 min…`, true, quiet, at);
-          if (!quiet && state.auto.on && state.token) setTimeout(() => { if (state.auto.on && !busy()) startAuto(true); }, 60000);
+          if (!quiet && state.auto.on && hasKey()) setTimeout(() => { if (state.auto.on && !busy()) startAuto(true); }, 60000);
           break;
         }
         finishRun(e.message, true, quiet, at); break;
@@ -1565,7 +1600,7 @@
   }
   async function startAuto(silent, focus) {
     if (!NATIVE) { toast("O modo automático funciona no app do Android."); return; }
-    if (!state.token) { toast("Cole a chave da MediocreScan primeiro."); $("token-card").hidden = false; return; }
+    if (!hasKey()) { toast("Entre na MediocreScan primeiro (Ajustes)."); $("token-card").hidden = false; return; }
     if (busy()) { toast("Espere o envio atual terminar."); return; }
     state.auto.on = true; save();
     if (!silent) await askBattery();
@@ -1722,13 +1757,14 @@
     e.preventDefault();
     const v = $("token-inline").value.trim();
     if (v.length < 20) { toast("Essa chave parece curta demais."); return; }
-    state.token = v; save(); $("token-card").hidden = true; $("token-inline").value = ""; toast("Chave salva."); route();
+    state.token = v; save(); $("token-card").hidden = hasKey(); $("token-inline").value = ""; toast("Chave salva."); route();
   };
   $("open-settings").onclick = () => go("#/ajustes");
   function openSettings() {
     current = { tab: "ajustes" }; pickGroup = null;
     setView("settings", "Ajustes", true); navCurrent("");
     $("token").value = state.token; $("token2").value = state.token2 || ""; $("site-url-2").value = state.site;
+    $("api-base").value = state.mediocreApi || ""; $("mauth-input").value = ""; try { $("mauth-snippet").value = MAUTH_SNIPPET; } catch (_) { /* ok */ } renderMauth();
     $("account").textContent = state.session && state.session.mode === "email" ? `Conectado como ${state.session.email}.` : "Conectado com código do painel.";
     $("app-version").textContent = `Versão ${window.BM_VERSION || "de teste"}. Envio ${NATIVE ? "nativo: continua com o app fechado" : "pela tela"}; o ritmo é o de Velocidade.`;
     $("open-battery").hidden = $("battery-hint").hidden = !NATIVE;
@@ -1806,8 +1842,27 @@
   $("form-settings").onsubmit = (e) => {
     e.preventDefault();
     state.token = $("token").value.trim(); state.token2 = $("token2").value.trim(); state.site = normalizeSite($("site-url-2").value) || DEFAULT_SITE;
-    save(); $("token-card").hidden = Boolean(state.token); $("who").textContent = whoText();
-    if (autoRunning()) applyToAuto("Ajustes salvos: o automático religa com a chave nova."); else toast("Ajustes salvos.");
+    { const v = $("api-base").value.trim(); state.mediocreApi = /^https?:\/\//i.test(v) ? v.replace(/\/+$/, "") : ""; }
+    save(); $("token-card").hidden = hasKey(); $("who").textContent = whoText();
+    if (autoRunning()) applyToAuto("Ajustes salvos: o automático religa com eles."); else toast("Ajustes salvos.");
+  };
+  function renderMauth() {
+    const m = state.mauth, on = Boolean(m && m.refreshToken);
+    const st = $("mauth-status"); if (st) st.textContent = on ? `Você entrou${m.email ? ` como ${m.email}` : ""}. O app renova o acesso sozinho.` : "Você ainda não entrou na MediocreScan.";
+    const out = $("mauth-out"); if (out) out.hidden = !on;
+  }
+  $("mauth-save").onclick = () => {
+    const p = parseLogin($("mauth-input").value);
+    if (!p) { toast('Não reconheci o login. Cole a linha que começa com {"apiKey".'); return; }
+    state.mauth = { apiKey: p.apiKey, refreshToken: p.refreshToken, idToken: "", idExp: 0, email: p.email || "" };
+    save(); $("mauth-input").value = ""; $("token-card").hidden = hasKey(); renderMauth();
+    toast("Login salvo. O app vai renovar o acesso sozinho.");
+    if (autoRunning()) applyToAuto("Login salvo: o automático religa com ele.");
+  };
+  $("mauth-out").onclick = () => { state.mauth = null; save(); renderMauth(); $("token-card").hidden = hasKey(); toast("Saiu do login da MediocreScan."); };
+  $("mauth-copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(MAUTH_SNIPPET); toast("Texto copiado. Cole no Console do computador."); }
+    catch (_) { try { $("mauth-snippet").select(); } catch (e) { /* ok */ } toast("Selecionei o texto; copie com Ctrl+C."); }
   };
   $("logout").onclick = () => {
     if (busy()) { toast("Pare o envio antes de sair."); return; }
@@ -1892,7 +1947,7 @@
   }
 
   function enterMain() {
-    show("main"); $("who").textContent = whoText(); $("token-card").hidden = Boolean(state.token);
+    show("main"); $("who").textContent = whoText(); $("token-card").hidden = hasKey();
     if (!location.hash || location.hash === "#/inicio") location.hash = "#/painel"; else route();
     checkQueueDot();
     // Abrir o app com o automático rodando também pede a revisão das obras do site (se a última foi há mais de 1 h).
