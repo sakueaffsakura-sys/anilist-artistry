@@ -12,14 +12,24 @@
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k != null && n.append(k)); return n; };
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (_) { return {}; } };
   let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
-  // dez/2026: a API da MediocreScan virou back2; o login virou Google/Firebase. apiOrigin() é o endereço (trocável).
-  const BACK2 = "https://back2.mediocrescan.com";
-  // Login do Firebase da MediocreScan (mesma config pública que o site laranjatoons.com usa no navegador).
-  const FB_API_KEY = "AIzaSyDzXUgYSIufCktrf9VXKwoAKsqri5m80j4";
-  const FB_SIGNIN = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword";
-  const apiOrigin = () => (state.mediocreApi && state.mediocreApi.trim()) || BACK2;
+  // dez/2026: a API/login da MediocreScan passou para o backend do site (api.laranjatoons.com): login por
+  // e-mail/senha em /auth/login e renovação em /auth/refresh. apiOrigin() é o endereço (trocável nos ajustes).
+  const API_DEFAULT = "https://api.laranjatoons.com";
+  const apiOrigin = () => (state.mediocreApi && state.mediocreApi.trim()) || API_DEFAULT;
   const hasKey = () => Boolean(state.token || (state.mauth && state.mauth.refreshToken));
-  const MAUTH_SNIPPET = "(async()=>{try{const pick=o=>{try{return o&&o.stsTokenManager&&o.stsTokenManager.refreshToken?{apiKey:o.apiKey,refreshToken:o.stsTokenManager.refreshToken,email:o.email||''}:null}catch(e){return null}};let r=null;for(const k in localStorage){if(k.indexOf('firebase:authUser:')===0){r=pick(JSON.parse(localStorage[k]));if(r)break}}if(!r){const rows=await new Promise(res=>{const q=indexedDB.open('firebaseLocalStorageDb');q.onsuccess=()=>{try{const t=q.result.transaction('firebaseLocalStorage','readonly').objectStore('firebaseLocalStorage').getAll();t.onsuccess=()=>res(t.result||[]);t.onerror=()=>res([])}catch(e){res([])}};q.onerror=()=>res([])});for(const row of rows){r=pick(row&&row.value);if(r)break}}if(r){console.log('COPIE A LINHA ABAIXO:');console.log(JSON.stringify(r))}else console.log('Nao achei o login. Confirme que esta logado em laranjatoons.com nesta aba.')}catch(e){console.log('Erro:',e)}})();";
+  // Lê o campo "exp" (segundos) de dentro do token JWT e devolve em ms; 0 se não der para ler.
+  function jwtExpMs(jwt) {
+    try {
+      const p = String(jwt || "").split(".");
+      if (p.length < 2) return 0;
+      let b = p[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b.length % 4) b += "=";
+      const o = JSON.parse(decodeURIComponent(escape(atob(b))));
+      return o && Number(o.exp) > 0 ? Number(o.exp) * 1000 : 0;
+    } catch (_) { return 0; }
+  }
+  // Plano B (avançado): pega a chave de renovação do cookie, logado em laranjatoons.com no computador.
+  const MAUTH_SNIPPET = "(()=>{try{var m=document.cookie.match(/(?:^|;\\s*)refresh_token=([^;]+)/);if(m){console.log('COPIE A LINHA ABAIXO:');console.log(decodeURIComponent(m[1]))}else{console.log('Nao achei o login. Confirme que esta logado em laranjatoons.com nesta aba.')}}catch(e){console.log('Erro:',e)}})();";
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
@@ -95,7 +105,7 @@
   const engine = BMEngine.createEngine({
     // Sem resposta em tempo: conta como falha de conexão e tenta de novo (antes um pedido travado parava o envio para sempre).
     // Durante um envio nativo, pedidos da tela à API entram na mesma fila de 1 por minuto do serviço.
-    fetch: (url, init) => (nativeRunning && String(url).startsWith(apiOrigin()) ? nativeApiFetch(String(url)) : withTimeout(fetch(url, init), /mediocre-ingest/.test(String(url)) ? 120000 : 45000)),
+    fetch: (url, init) => (nativeRunning && (!init || !init.method || init.method === "GET") && String(url).startsWith(apiOrigin()) ? nativeApiFetch(String(url)) : withTimeout(fetch(url, init), /mediocre-ingest/.test(String(url)) ? 120000 : 45000)),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     pace: {
       load: () => { try { return JSON.parse(localStorage.getItem("bm-estudio-pace") || "null"); } catch (_) { return null; } },
@@ -165,28 +175,29 @@
     state.session = Object.assign({}, cur, s); save();
     return true;
   }
-  /** Login do Firebase renovado (pelo motor) ou colado pela tela: guarda o mais novo (o token muda a cada hora). */
+  /** Login renovado (pelo motor) ou colado pela tela: guarda o mais novo (o token de acesso muda sozinho). */
   function adoptMauth(m, fromRefresh) {
-    if (!m || !m.apiKey || !m.refreshToken) return false;
+    if (!m || !m.refreshToken) return false;
     const cur = state.mauth;
     if (fromRefresh && cur && cur.refreshToken === m.refreshToken && Number(m.idExp || 0) <= Number(cur.idExp || 0)) return false;
-    state.mauth = { apiKey: m.apiKey, refreshToken: m.refreshToken, idToken: m.idToken || (cur && cur.idToken) || "",
+    state.mauth = { refreshToken: m.refreshToken, idToken: m.idToken || (cur && cur.idToken) || "",
       idExp: Number(m.idExp) || (cur && cur.idExp) || 0, email: m.email || (cur && cur.email) || "" };
     save();
     return true;
   }
-  /** Reconhece o login colado: JSON {apiKey, refreshToken} ou "apiKey refreshToken". */
+  /** Reconhece o login colado: a chave de renovação (refresh_token) crua, ou um JSON que a contenha. */
   function parseLogin(text) {
     const t = String(text || "").trim();
     if (!t) return null;
-    let o = null;
-    try { o = JSON.parse(t); } catch (_) { /* tenta outros formatos */ }
-    if (o && typeof o === "object") {
-      const apiKey = o.apiKey || o.api_key || o.key, refreshToken = o.refreshToken || o.refresh_token || o.refresh;
-      if (apiKey && refreshToken) return { apiKey: String(apiKey).trim(), refreshToken: String(refreshToken).trim(), email: o.email || "" };
+    if (t[0] === "{") {
+      try {
+        const o = JSON.parse(t);
+        const rt = o.refreshToken || o.refresh_token || o.refresh;
+        if (rt) return { refreshToken: String(rt).trim(), email: o.email || "" };
+      } catch (_) { /* tenta como texto cru abaixo */ }
     }
-    const m = t.match(/(AIza[0-9A-Za-z_\-]{20,})[\s"':|,]+([A-Za-z0-9_\-]{20,})/);
-    if (m) return { apiKey: m[1], refreshToken: m[2], email: "" };
+    // Chave crua colada direto do cookie: sem espaços e com tamanho razoável.
+    if (!/\s/.test(t) && t.length >= 20) return { refreshToken: t, email: "" };
     return null;
   }
   function showRunning() {
@@ -1854,32 +1865,38 @@
     const st = $("mauth-status"); if (st) st.textContent = on ? `Você entrou${m.email ? ` como ${m.email}` : ""}. O app renova o acesso sozinho.` : "Você ainda não entrou na MediocreScan.";
     const out = $("mauth-out"); if (out) out.hidden = !on;
   }
-  /** Login direto por e-mail e senha (dentro do app): fala com o Firebase da MediocreScan e guarda o acesso. */
+  /**
+   * Login por e-mail e senha no backend do site (api.laranjatoons.com/auth/login). No celular passa pelo nativo
+   * (sem CORS); no preview usa fetch direto. Guarda a chave de renovação; o app renova o token de acesso sozinho.
+   */
   async function mediocreLogin(email, password) {
-    const key = (state.mauth && state.mauth.apiKey) || FB_API_KEY;
-    let res, j;
+    let status, body;
     try {
-      res = await fetch(FB_SIGNIN + "?key=" + encodeURIComponent(key), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: email, password: password, returnSecureToken: true })
-      });
-      j = await res.json().catch(() => null);
+      if (Native && Native.mediocreLogin) {
+        const r = await Native.mediocreLogin({ base: apiOrigin(), email: email, senha: password });
+        status = r.status; body = typeof r.body === "string" ? r.body : "";
+      } else {
+        const r = await fetch(apiOrigin() + "/auth/login", {
+          method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ email: email, senha: password })
+        });
+        status = r.status; body = await r.text();
+      }
     } catch (e) { throw new Error("Sem internet ou a MediocreScan não respondeu."); }
-    if (!res.ok || !j || !j.refreshToken) {
-      const code = ((j && j.error && j.error.message) || "").split(" ")[0];
-      const map = {
-        EMAIL_NOT_FOUND: "E-mail não encontrado.",
-        INVALID_PASSWORD: "Senha errada.",
-        INVALID_LOGIN_CREDENTIALS: "E-mail ou senha errados.",
-        INVALID_EMAIL: "E-mail inválido.",
-        MISSING_PASSWORD: "Digite a senha.",
-        USER_DISABLED: "Essa conta está desativada.",
-        TOO_MANY_ATTEMPTS_TRY_LATER: "Muitas tentativas. Espere um pouco e tente de novo."
-      };
-      throw new Error(map[code] || ("Não deu para entrar" + (code ? ` (${code})` : ".")));
+    let j = null;
+    try { j = body ? JSON.parse(body) : null; } catch (_) { /* resposta não-JSON */ }
+    const d = (j && j.data) || j || {};
+    const token = d.token || d.access_token || (j && (j.token || j.access_token));
+    const refresh = d.refresh_token || (j && j.refresh_token);
+    if (status < 200 || status >= 300 || !refresh) {
+      if (status === 401 || status === 400) throw new Error("E-mail ou senha errados.");
+      if (status === 403) throw new Error("Essa conta não tem senha. Crie uma em laranjatoons.com/entrar → \"Esqueci minha senha\".");
+      if (status === 429) throw new Error("Muitas tentativas. Espere um pouco e tente de novo.");
+      const msg = (d && typeof d.message === "string" && d.message.trim()) || (j && typeof j.message === "string" && j.message.trim());
+      throw new Error(msg || ("Não deu para entrar" + (status ? ` (${status})` : ".")));
     }
-    const ttl = Number(j.expiresIn) || 3600;
-    adoptMauth({ apiKey: key, refreshToken: j.refreshToken, idToken: j.idToken || "", idExp: Date.now() + ttl * 1000, email: j.email || email }, false);
+    const exp = jwtExpMs(token);
+    adoptMauth({ refreshToken: refresh, idToken: token || "", idExp: exp > 0 ? exp : Date.now() + 50 * 60000, email: (d && d.email) || email }, false);
   }
   $("mauth-login").onclick = async () => {
     const email = $("mauth-email").value.trim(), pass = $("mauth-pass").value;
@@ -1895,8 +1912,8 @@
   };
   $("mauth-save").onclick = () => {
     const p = parseLogin($("mauth-input").value);
-    if (!p) { toast('Não reconheci o login. Cole a linha que começa com {"apiKey".'); return; }
-    state.mauth = { apiKey: p.apiKey, refreshToken: p.refreshToken, idToken: "", idExp: 0, email: p.email || "" };
+    if (!p) { toast("Não reconheci o login. Cole a chave de renovação que o texto mostrou."); return; }
+    state.mauth = { refreshToken: p.refreshToken, idToken: "", idExp: 0, email: p.email || "" };
     save(); $("mauth-input").value = ""; $("token-card").hidden = hasKey(); renderMauth();
     toast("Login salvo. O app vai renovar o acesso sozinho.");
     if (autoRunning()) applyToAuto("Login salvo: o automático religa com ele.");

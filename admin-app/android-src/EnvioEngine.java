@@ -31,8 +31,8 @@ import java.util.regex.Pattern;
  * Os eventos têm os mesmos nomes e campos do engine.js, para a tela tratar os dois do mesmo jeito.
  */
 final class EnvioEngine {
-    static final String API = "https://back2.mediocrescan.com";
-    static final String CDN = "https://cdn.mediocrescan.com";
+    static final String API = "https://api.laranjatoons.com";
+    static final String CDN = "https://cdn.laranjatoons.com";
     /** Capítulos por pedido ao site (máximo do site) e por lote no ritmo seguro. */
     static final int PER_SEND = 5;
     /** Maior lote do ciclo que os Ajustes aceitam (o site recebe de 5 em 5, um pedido logo depois do outro). */
@@ -865,23 +865,23 @@ final class EnvioEngine {
         return t.regionMatches(true, 0, "Bearer ", 0, 7) ? t.substring(7).trim() : t;
     }
 
-    /** Endereço da API da MediocreScan (padrão back2; pode ser trocado nas configurações se o site mudar de novo). */
+    /** Endereço da API da MediocreScan/LaranjaToons (padrão api.laranjatoons.com; trocável nas configurações). */
     private String api() {
         String b = cfg == null ? null : cfg.mediocreBase;
         return b == null || b.trim().isEmpty() ? API : b.trim().replaceAll("/+$", "");
     }
 
-    /* ---------- login da MediocreScan (Google/Firebase, dez/2026) ---------- */
+    /* ---------- login da MediocreScan (backend do site: /auth/login + /auth/refresh, dez/2026) ---------- */
 
     private final Object authLock = new Object();
 
-    boolean firebaseOn() { return cfg != null && notBlank(cfg.fbRefresh) && notBlank(cfg.fbApiKey); }
+    /** Logado quando há uma chave de renovação (refresh_token) guardada. */
+    boolean firebaseOn() { return cfg != null && notBlank(cfg.fbRefresh); }
 
     private static boolean notBlank(String v) { return v != null && !v.trim().isEmpty(); }
 
     private Map<String, Object> mauthMap() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("apiKey", cfg.fbApiKey);
         m.put("refreshToken", cfg.fbRefresh);
         if (cfg.fbIdToken != null) m.put("idToken", cfg.fbIdToken);
         if (cfg.fbIdExp > 0) m.put("idExp", cfg.fbIdExp);
@@ -889,15 +889,15 @@ final class EnvioEngine {
         return m;
     }
 
-    private static String enc(String v) {
-        try { return java.net.URLEncoder.encode(v == null ? "" : v, "UTF-8"); }
-        catch (java.io.UnsupportedEncodingException e) { return ""; }
+    private static String firstStr(Object... vals) {
+        for (Object v : vals) { String s = Json.str(v); if (s != null && !s.isEmpty()) return s; }
+        return null;
     }
 
     /**
-     * Renova o token do login (vence em 1 h) trocando a chave de renovação por um token novo — o mesmo que o
-     * navegador faz para manter você logado. Guarda o token novo e a chave de renovação nova (ela pode mudar).
-     * `force` ignora o token atual (usado quando a API devolve 401 com um token que parecia válido).
+     * Renova o token de acesso (vence sozinho) trocando a chave de renovação por um token novo em
+     * {@code <api>/auth/refresh} — o mesmo que o site faz para manter você logado. Guarda o token novo e a
+     * chave de renovação nova (ela pode mudar). `force` ignora o token atual (usado quando a API devolve 401).
      */
     private boolean refreshMediocreAuth(Http h, boolean force) {
         if (!firebaseOn()) return false;
@@ -907,10 +907,12 @@ final class EnvioEngine {
                 checkStop();
                 Request rq = new Request();
                 rq.method = "POST";
-                rq.url = "https://securetoken.googleapis.com/v1/token?key=" + enc(cfg.fbApiKey.trim());
-                rq.headers.put("content-type", "application/x-www-form-urlencoded");
+                rq.url = api() + "/auth/refresh";
+                rq.headers.put("content-type", "application/json");
                 rq.headers.put("accept", "application/json");
-                rq.body = "grant_type=refresh_token&refresh_token=" + enc(cfg.fbRefresh.trim());
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("refresh_token", cfg.fbRefresh.trim());
+                rq.body = Json.stringify(body);
                 rq.timeoutMs = 30_000;
                 Response r;
                 try { r = h.send(rq); }
@@ -920,20 +922,56 @@ final class EnvioEngine {
                 Map<String, Object> j;
                 try { j = Json.obj(Json.parse(r.body)); } catch (Json.ParseError e) { return false; }
                 if (j == null) return false;
-                String id = Json.str(j.get("id_token"));
-                if (id == null) id = Json.str(j.get("access_token"));
+                Map<String, Object> data = Json.obj(j.get("data"));
+                String id = firstStr(j.get("token"), j.get("access_token"),
+                        data == null ? null : data.get("token"), data == null ? null : data.get("access_token"));
                 if (id == null || id.isEmpty()) return false;
                 cfg.fbIdToken = id;
-                String nrt = Json.str(j.get("refresh_token"));
+                String nrt = firstStr(j.get("refresh_token"), data == null ? null : data.get("refresh_token"));
                 if (nrt != null && !nrt.isEmpty()) cfg.fbRefresh = nrt;
-                Long ttl = Json.whole(j.get("expires_in"));
-                cfg.fbIdExp = clock.now() + (ttl == null || ttl <= 0 ? 3600 : ttl) * 1000L;
+                long exp = jwtExpMs(id);
+                cfg.fbIdExp = exp > 0 ? exp : clock.now() + 50 * 60_000L;
                 try { host.saveMediocreAuth(mauthMap()); } catch (RuntimeException ignored) { /* best-effort */ }
                 emit("mauth", "mauth", mauthMap());
                 return true;
             }
             return false;
         }
+    }
+
+    private static final String B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    /** Lê o campo "exp" (segundos) de dentro do token JWT e devolve em ms; 0 se não der para ler. */
+    private static long jwtExpMs(String jwt) {
+        try {
+            if (jwt == null) return 0;
+            int a = jwt.indexOf('.');
+            if (a < 0) return 0;
+            int b = jwt.indexOf('.', a + 1);
+            if (b < 0) return 0;
+            Map<String, Object> m = Json.obj(Json.parse(b64urlDecode(jwt.substring(a + 1, b))));
+            if (m == null) return 0;
+            Long exp = Json.whole(m.get("exp"));
+            return exp == null || exp <= 0 ? 0 : exp * 1000L;
+        } catch (Json.ParseError | RuntimeException e) { return 0; }
+    }
+
+    /** Decodifica base64url (parte do meio do JWT) sem depender de APIs do Android. */
+    private static String b64urlDecode(String s) {
+        byte[] out = new byte[s.length() * 3 / 4 + 3];
+        int oi = 0, buf = 0, bits = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '=') break;
+            if (c == '-') c = '+';
+            else if (c == '_') c = '/';
+            int v = B64.indexOf(c);
+            if (v < 0) continue;
+            buf = (buf << 6) | v;
+            bits += 6;
+            if (bits >= 8) { bits -= 8; out[oi++] = (byte) ((buf >> bits) & 0xFF); }
+        }
+        return new String(out, 0, oi, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     /** Garante um token válido do login antes de falar com a API (renova se faltar menos de 2 min para vencer). */

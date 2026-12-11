@@ -5,8 +5,8 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
 
 - **Entrar:** e-mail e senha da conta de administrador do site, ou um código de envio gerado no painel
   (admin/mediocre → "Gerar código da automação"), para quem entra no site com o Google.
-- **Chave da MediocreScan:** colada no app; fica só no celular e vai somente para a MediocreScan.
-- **Pedidos à API:** durante o envio, no máximo 1 pedido por minuto a `api.mediocretoons.net` (as páginas no
+- **Login da MediocreScan:** e-mail e senha em Ajustes → Entrar na MediocreScan (ou colar a chave de renovação). Fica só no celular e vai somente para a MediocreScan.
+- **Pedidos à API:** durante o envio, no máximo 1 pedido por minuto a `api.laranjatoons.com` (as páginas no
   CDN não contam). Quando a lista de capítulos da obra já traz o UUID, o app vai direto às páginas sem pedir o
   capítulo à API.
 - **Ritmo:** uma obra por vez até o último capítulo, 5 capítulos por envio, no máximo 5 capítulos a cada 1 min 12 s
@@ -180,7 +180,7 @@ no destaque da home, mudar o status, mostrar/ocultar ou excluir capítulos, busc
 MediocreScan e excluir a obra (pede para digitar EXCLUIR). Tudo passa pelo endpoint de envio, que só
 aceita administradores.
 
-A API da MediocreScan é chamada só em `https://api.mediocretoons.net` (mesmos caminhos de antes).
+A API da MediocreScan é chamada só em `https://api.laranjatoons.com` (mesmos caminhos de antes).
 
 ## Envio em segundo plano
 Durante um envio o app liga um serviço do Android com notificação fixa (obra atual, barra de capítulos e
