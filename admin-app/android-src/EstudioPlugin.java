@@ -167,6 +167,18 @@ public class EstudioPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Login da MediocreScan feito, renovado ou apagado na tela: o serviço passa a usar o mesmo. */
+    @PluginMethod
+    public void setMauth(PluginCall call) {
+        JSObject s = call.getObject("mauth");
+        try {
+            Map<String, Object> m = s == null ? null : Json.obj(Json.parse(s.toString()));
+            EnvioStore.get(getContext()).saveMauth(m);
+            EnvioService.updateMauth(m);
+        } catch (Json.ParseError ignored) { /* login malformado */ }
+        call.resolve();
+    }
+
     /** Pedido da tela à API da MediocreScan durante um envio (entra na fila de 1 por minuto do envio). */
     @PluginMethod
     public void mediocreGet(final PluginCall call) {

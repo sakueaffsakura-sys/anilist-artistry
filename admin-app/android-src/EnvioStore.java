@@ -258,7 +258,7 @@ final class EnvioStore {
 
     /** Login do Firebase (chave de renovação + token atual): guarda à parte e dentro da config guardada. */
     synchronized void saveMauth(Map<String, Object> mauth) {
-        prefs.edit().putString("mauth", Json.stringify(mauth)).apply();
+        prefs.edit().putString("mauth", mauth == null ? "null" : Json.stringify(mauth)).apply();
         Map<String, Object> c = loadConfig();
         if (c != null) { c.put("mauth", mauth); saveConfig(c); }
     }

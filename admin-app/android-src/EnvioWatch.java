@@ -48,7 +48,10 @@ public class EnvioWatch extends JobService {
         try {
             if (EnvioService.engineRunning()) return false;
             Map<String, Object> job = EnvioStore.get(context).loadJob();
-            if (job == null || !"auto".equals(Json.str(job.get("type")))) return false;
+            if (job == null) return false;
+            // Envio comum só volta se parou há pouco; o automático volta sempre.
+            if (!"auto".equals(Json.str(job.get("type")))
+                && System.currentTimeMillis() - EnvioStore.get(context).beat() > EnvioService.RESUME_MAX_AGE_MS) return false;
             Intent i = new Intent(context, EnvioService.class).setAction(EnvioService.ACTION_RESUME);
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i);
             else context.startService(i);

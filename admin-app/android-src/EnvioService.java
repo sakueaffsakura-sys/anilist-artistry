@@ -43,7 +43,7 @@ public class EnvioService extends Service {
     private static final String CHANNEL_DONE = "envio-fim";
     private static final int NOTIFICATION_ID = 7310;
     private static final int DONE_ID = 7311;
-    private static final long RESUME_MAX_AGE_MS = 30 * 60_000L;
+    static final long RESUME_MAX_AGE_MS = 30 * 60_000L;
     private static final long WAKE_MS = 6L * 60L * 60L * 1000L;
 
     /** Serviço em primeiro plano (qualquer modo). */
@@ -173,7 +173,12 @@ public class EnvioService extends Service {
             return;
         }
         store.saveJob(job);
+        // O serviço pode ter renovado o login depois da última vez que a tela olhou: vale o mais novo.
+        Map<String, Object> mine = store.loadMauth(), theirs = Json.obj(config.get("mauth"));
+        Long a = mine == null ? null : Json.whole(mine.get("at")), b = theirs == null ? null : Json.whole(theirs.get("at"));
+        if (a != null && a > (b == null ? 0 : b)) config.put("mauth", mine);
         store.saveConfig(config);
+        store.saveMauth(Json.obj(config.get("mauth")));
         launch(job, config);
     }
 
@@ -203,8 +208,8 @@ public class EnvioService extends Service {
         c.speedGap = sp[0];
         c.speedMin = sp[1];
         c.speedMinUntil = sp[2];
-        // Automático: um vigia do Android religa o serviço quando houver internet, se ele for encerrado.
-        if ("auto".equals(Json.str(job.get("type")))) EnvioWatch.schedule(this);
+        // Um vigia do Android religa o serviço quando houver internet, se ele for encerrado no meio.
+        EnvioWatch.schedule(this);
         // Terceira conexão: páginas dos capítulos (CDN) numa thread à parte, enquanto o próximo capítulo pede à API.
         final EnvioEngine e = new EnvioEngine(c, new HttpConn(null), new HttpConn(null), new HttpConn(null), CLOCK, host);
         engine = e;
@@ -255,7 +260,7 @@ public class EnvioService extends Service {
             boolean auto = "auto".equals(Json.str(job.get("type")));
             if (!auto || e.stopRequested()) {
                 store.clearJob();
-                if (auto) EnvioWatch.cancel(this);
+                EnvioWatch.cancel(this);
             }
             e.close();
             engine = null;
@@ -398,6 +403,10 @@ public class EnvioService extends Service {
                 done = 0;
                 total = 0;
                 text = e.get("reason") + ". Continua sozinho quando der.";
+                break;
+            case "run-hold":
+                countdownEnd = at + num(e, "ms");
+                text = e.get("reason") + " Tenta de novo sozinho.";
                 break;
             case "pull-probe":
                 workName = "Obras " + e.get("label");
@@ -701,6 +710,13 @@ public class EnvioService extends Service {
         EnvioService s = current;
         EnvioEngine e = s == null ? null : s.engine;
         if (e != null) e.updateSession(EnvioEngine.Session.from(session));
+    }
+
+    /** Login feito, renovado ou apagado na tela: vale já para o envio em andamento. */
+    static void updateMauth(Map<String, Object> mauth) {
+        EnvioService s = current;
+        EnvioEngine e = s == null ? null : s.engine;
+        if (e != null) e.updateMauth(mauth == null ? new java.util.LinkedHashMap<String, Object>() : mauth);
     }
 
     /** Pedido da tela à API enquanto o envio roda: mesma fila de 1 pedido por minuto. */

@@ -328,7 +328,7 @@ final class EnvioEngine {
         String token;
         /** Chave reserva (05/12): quando a principal cai (401 ou recusa), o envio passa a usar esta. */
         String token2;
-        /** Endereço da API da MediocreScan (dez/2026 virou back2.mediocrescan.com); trocável se o site mudar de novo. */
+        /** Endereço da API da MediocreScan (padrão api.laranjatoons.com); trocável se o site mudar de novo. */
         String mediocreBase;
         /** Login do Google/Firebase (dez/2026): chave de renovação, chave do app, token atual e quando vence, e-mail. */
         String fbApiKey;
@@ -336,6 +336,8 @@ final class EnvioEngine {
         volatile String fbIdToken;
         volatile long fbIdExp;
         String fbEmail;
+        /** Quando este login foi feito ou renovado: entre a tela e o serviço vale o mais novo. */
+        volatile long fbAt;
         String supabaseUrl;
         String supabaseKey;
         volatile Session session;
@@ -369,6 +371,8 @@ final class EnvioEngine {
                 c.fbEmail = Json.str(au.get("email"));
                 Long ex = Json.whole(au.get("idExp"));
                 c.fbIdExp = ex == null ? 0 : ex;
+                Long at = Json.whole(au.get("at"));
+                c.fbAt = at == null ? 0 : at;
             }
             c.supabaseUrl = Json.str(m.get("supabaseUrl"));
             c.supabaseKey = Json.str(m.get("supabaseKey"));
@@ -401,6 +405,7 @@ final class EnvioEngine {
             if (fbIdToken != null) au.put("idToken", fbIdToken);
             if (fbIdExp > 0) au.put("idExp", fbIdExp);
             if (fbEmail != null) au.put("email", fbEmail);
+            if (fbAt > 0) au.put("at", fbAt);
             m.put("mauth", au);
             m.put("supabaseUrl", supabaseUrl);
             m.put("supabaseKey", supabaseKey);
@@ -886,7 +891,41 @@ final class EnvioEngine {
         if (cfg.fbIdToken != null) m.put("idToken", cfg.fbIdToken);
         if (cfg.fbIdExp > 0) m.put("idExp", cfg.fbIdExp);
         if (cfg.fbEmail != null) m.put("email", cfg.fbEmail);
+        if (cfg.fbAt > 0) m.put("at", cfg.fbAt);
         return m;
+    }
+
+    /** Login novo vindo da tela, usado no próximo pedido (sem precisar religar o envio). */
+    private volatile Map<String, Object> pendingAuth;
+    private volatile boolean authWake;
+
+    void updateMauth(Map<String, Object> auth) {
+        pendingAuth = auth;
+        authWake = true;
+    }
+
+    /** Troca pelo login que a tela mandou; true se havia um novo. */
+    private boolean applyPendingAuth() {
+        synchronized (authLock) {
+            Map<String, Object> a = pendingAuth;
+            if (a == null) return false;
+            pendingAuth = null;
+            Config c = Config.from(Json.map("mauth", a));
+            cfg.fbRefresh = c.fbRefresh;
+            cfg.fbIdToken = c.fbIdToken;
+            cfg.fbIdExp = c.fbIdExp;
+            cfg.fbEmail = c.fbEmail;
+            cfg.fbAt = c.fbAt;
+            return true;
+        }
+    }
+
+    /** Espera antes de tentar de novo; um login novo feito na tela acorda na hora. */
+    private void holdForRetry(long ms) {
+        long end = clock.now() + ms;
+        while (clock.now() < end && !authWake) pause(Math.min(5_000L, end - clock.now()));
+        authWake = false;
+        checkStop();
     }
 
     private static String firstStr(Object... vals) {
@@ -900,8 +939,10 @@ final class EnvioEngine {
      * chave de renovação nova (ela pode mudar). `force` ignora o token atual (usado quando a API devolve 401).
      */
     private boolean refreshMediocreAuth(Http h, boolean force) {
-        if (!firebaseOn()) return false;
         synchronized (authLock) {
+            if (applyPendingAuth() && notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return true;
+            if (!firebaseOn()) return false;
+            String detail = "sem conexão";
             if (!force && notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return true;
             for (int attempt = 0; attempt < 3; attempt++) {
                 checkStop();
@@ -917,15 +958,18 @@ final class EnvioEngine {
                 Response r;
                 try { r = h.send(rq); }
                 catch (IOException e) { pause(5_000); continue; }
-                if (r.status == 400 || r.status == 401 || r.status == 403) return false;
-                if (r.status < 200 || r.status >= 300) { pause(5_000); continue; }
-                Map<String, Object> j;
-                try { j = Json.obj(Json.parse(r.body)); } catch (Json.ParseError e) { return false; }
-                if (j == null) return false;
+                // A tela fez um login novo enquanto este pedido andava: vale o da tela.
+                if (pendingAuth != null) { applyPendingAuth(); if (notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return true; continue; }
+                Map<String, Object> j = null;
+                try { j = Json.obj(Json.parse(r.body)); } catch (Json.ParseError e) { /* página de erro, não a API */ }
+                // Só a API recusando a chave significa login vencido. Bloqueio, limite e site fora do ar são passageiros.
+                if (j != null && !IP_BLOCK.matcher(r.body).find() && (r.status == 400 || r.status == 401 || r.status == 403)) return false;
+                if (r.status < 200 || r.status >= 300 || j == null) { detail = "erro " + r.status; pause(5_000); continue; }
                 Map<String, Object> data = Json.obj(j.get("data"));
                 String id = firstStr(j.get("token"), j.get("access_token"),
                         data == null ? null : data.get("token"), data == null ? null : data.get("access_token"));
                 if (id == null || id.isEmpty()) return false;
+                cfg.fbAt = clock.now();
                 cfg.fbIdToken = id;
                 String nrt = firstStr(j.get("refresh_token"), data == null ? null : data.get("refresh_token"));
                 if (nrt != null && !nrt.isEmpty()) cfg.fbRefresh = nrt;
@@ -935,7 +979,9 @@ final class EnvioEngine {
                 emit("mauth", "mauth", mauthMap());
                 return true;
             }
-            return false;
+            // O token atual ainda vale: segue com ele e renova no próximo pedido.
+            if (!force && notBlank(cfg.fbIdToken) && cfg.fbIdExp > clock.now()) return true;
+            throw new Retryable("Não deu para renovar o login da MediocreScan agora (" + detail + ").");
         }
     }
 
@@ -976,6 +1022,7 @@ final class EnvioEngine {
 
     /** Garante um token válido do login antes de falar com a API (renova se faltar menos de 2 min para vencer). */
     private void ensureFreshMediocreToken(Http h) {
+        if (pendingAuth != null) applyPendingAuth();
         if (!firebaseOn()) return;
         if (notBlank(cfg.fbIdToken) && cfg.fbIdExp - clock.now() > 120_000) return;
         refreshMediocreAuth(h, false);
@@ -1571,6 +1618,16 @@ final class EnvioEngine {
                     done++;
                 } catch (Soft e) {
                     log((w.title != null && !w.title.isEmpty() ? w.title : "Obra " + w.id) + ": " + e.getMessage());
+                } catch (Fatal | Retryable e) {
+                    // A lista não morre mais aqui: espera e continua desta mesma obra (o site sabe o que falta dela).
+                    String why = (e instanceof Fatal ? "Precisa de você: " : "") + e.getMessage().replaceFirst("\\. O envio.*$", ".");
+                    log(why + " O envio tenta de novo sozinho em 15 min.");
+                    emit("run-hold", "reason", why, "ms", AUTO_FATAL_RETRY_MS);
+                    locksInRow = 0;
+                    holdForRetry(AUTO_FATAL_RETRY_MS);
+                    emit("resume");
+                    i--;
+                    continue;
                 }
                 try { host.workDone(i); } catch (RuntimeException ignored) { /* ok */ }
             }
@@ -3017,9 +3074,9 @@ final class EnvioEngine {
                 } catch (Fatal e) {
                     // Chave recusada, sessão encerrada...: o automático não desliga; avisa e tenta de novo depois.
                     String why = "Precisa de você: " + e.getMessage();
-                    log(why + " O automático tenta de novo em 30 min.");
+                    log(why + " O automático tenta de novo em 15 min.");
                     emit("auto-hold", "reason", why, "since", clock.now());
-                    pause(AUTO_FATAL_RETRY_MS);
+                    holdForRetry(AUTO_FATAL_RETRY_MS);
                     emit("resume");
                 }
             }
