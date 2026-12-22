@@ -33,6 +33,7 @@ public class EstudioPlugin extends Plugin {
     public void load() {
         instance = this;
         EnvioService.listener = relay;
+        if (!EnvioService.engineRunning()) EnvioWatch.noteExit(getContext());
     }
 
     @Override

@@ -136,6 +136,9 @@ const perms = [
   "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
   "android.permission.ACCESS_NETWORK_STATE",
   "android.permission.RECEIVE_BOOT_COMPLETED",
+  // Despertador exato: religa o envio encerrado pelo Android (32 = até Android 12; USE = 13 em diante).
+  "android.permission.SCHEDULE_EXACT_ALARM",
+  "android.permission.USE_EXACT_ALARM",
 ].filter((p) => !m.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join("\n");
 if (perms) m = m.replace(/<\/manifest>\s*$/, `${perms}\n</manifest>\n`);
 if (!m.includes(".EnvioService")) {
@@ -147,6 +150,9 @@ if (!m.includes(".EnvioService")) {
 if (!m.includes(".EnvioWatch")) {
   // Vigia do automático (JobScheduler, só com internet): religa o envio se o Android encerrar o serviço.
   m = m.replace("</application>", `        <service android:name=".EnvioWatch" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>`);
+}
+if (!m.includes(".EnvioAlarm")) {
+  m = m.replace("</application>", `        <receiver android:name=".EnvioAlarm" android:exported="false" />\n    </application>`);
 }
 if (!m.includes(".EnvioBoot")) {
   // Religa o automático depois de reiniciar o celular ou atualizar o app (só se ele estava ligado).

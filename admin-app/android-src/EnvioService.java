@@ -43,7 +43,7 @@ public class EnvioService extends Service {
     private static final String CHANNEL_DONE = "envio-fim";
     private static final int NOTIFICATION_ID = 7310;
     private static final int DONE_ID = 7311;
-    static final long RESUME_MAX_AGE_MS = 30 * 60_000L;
+    static final long RESUME_MAX_AGE_MS = 24 * 60 * 60_000L;
     private static final long WAKE_MS = 6L * 60L * 60L * 1000L;
 
     /** Serviço em primeiro plano (qualquer modo). */
@@ -65,6 +65,10 @@ public class EnvioService extends Service {
     private WifiManager.WifiLock wifiLock;
     private volatile EnvioEngine engine;
     private Thread worker;
+    private volatile long locksAt = 0;
+    private static final long LOCK_RENEW_MS = 30 * 60_000L;
+    /** O Android derrubou o serviço (não foi o botão Parar): o envio guardado fica para o vigia retomar. */
+    private volatile boolean systemStop = false;
 
     // Estado da notificação.
     private String workName = "Enviando obras";
@@ -214,6 +218,7 @@ public class EnvioService extends Service {
         final EnvioEngine e = new EnvioEngine(c, new HttpConn(null), new HttpConn(null), new HttpConn(null), CLOCK, host);
         engine = e;
         jsMode = false;
+        systemStop = false;
         endTitle = null;
         endText = null;
         acquireLocks();
@@ -258,7 +263,9 @@ public class EnvioService extends Service {
         } finally {
             // O automático só sai da memória quando o admin desliga; se caiu por erro, o vigia religa.
             boolean auto = "auto".equals(Json.str(job.get("type")));
-            if (!auto || e.stopRequested()) {
+            if (systemStop) {
+                EnvioWatch.alarm(this, 60_000L);
+            } else if (!auto || e.stopRequested()) {
                 store.clearJob();
                 EnvioWatch.cancel(this);
             }
@@ -327,6 +334,8 @@ public class EnvioService extends Service {
         long at = System.currentTimeMillis();
         String kind = String.valueOf(e.get("type"));
         if ("work-done".equals(kind) || "chapters-done".equals(kind)) addToday(num(e, "added"));
+        // A trava que mantém o celular acordado vale 6 h: renova durante o envio, senão ele dorme no meio.
+        if (engine != null && at - locksAt > LOCK_RENEW_MS) acquireLocks();
         String line = store.append(e, at);
         try { updateNotification(e, at); } catch (RuntimeException ignored) { /* a notificação nunca para o envio */ }
         Listener l = listener;
@@ -641,6 +650,7 @@ public class EnvioService extends Service {
     /* ---------- energia ---------- */
 
     private void acquireLocks() {
+        locksAt = System.currentTimeMillis();
         try {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -749,6 +759,7 @@ public class EnvioService extends Service {
 
     /** Android 15: fim do tempo permitido em segundo plano (não deve acontecer com "uso especial"). */
     public void onTimeout(int startId, int fgsType) {
+        systemStop = true;
         EnvioEngine e = engine;
         if (e != null) e.requestStop();
         emitLocal("log", "text", "O Android encerrou o envio em segundo plano por limite de tempo. Abra o app para continuar.");
@@ -756,8 +767,16 @@ public class EnvioService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // App tirado da lista de recentes: o envio segue; se o Samsung encerrar tudo, o despertador religa.
+        if (engineAlive()) EnvioWatch.alarm(this, 60_000L);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         EnvioEngine e = engine;
+        if (e != null && !e.stopRequested()) systemStop = true;
         if (e != null) e.requestStop();
         running = false;
         jsMode = false;

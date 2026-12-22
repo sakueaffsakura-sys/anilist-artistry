@@ -1125,7 +1125,7 @@ final class EnvioEngine {
             }
             locksInRow = 0;
             if (!api) cdnRefusals = 0;
-            if (r.status == 404) return null;
+            if (r.status == 404) { missingWhy = apiMessage(r.body); return null; }
             if (r.status >= 500) {
                 netRetry("da MediocreScan", netFails++, "erro " + r.status);
                 continue;
@@ -1137,6 +1137,17 @@ final class EnvioEngine {
                 netRetry("da MediocreScan", netFails++, "resposta incompleta");
             }
         }
+    }
+
+    /** Motivo que a API deu no último "não encontrado" (ex.: conteúdo oculto para a conta). */
+    private volatile String missingWhy = "";
+
+    private static String apiMessage(String body) {
+        try {
+            Map<String, Object> m = Json.obj(Json.parse(body));
+            String s = m == null ? null : firstStr(m.get("message"), m.get("mensagem"), m.get("error"));
+            return s == null ? "" : s.length() > 160 ? s.substring(0, 160) : s;
+        } catch (Json.ParseError | RuntimeException e) { return ""; }
     }
 
     private static String timeoutText(IOException e) {
@@ -1518,7 +1529,8 @@ final class EnvioEngine {
         Object work = mediocre(true, "/obras/" + id);
         if (work == null) {
             site(Json.map("action", "finish", "obraId", id, "added", 0, "remaining", 0));
-            emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", Math.max(0, left - 1), "note", "não encontrada na MediocreScan");
+            emit("work-done", "id", id, "name", name, "added", 0, "skipped", 0, "left", Math.max(0, left - 1),
+                "note", "a MediocreScan não abriu esta obra (404)" + (missingWhy.isEmpty() ? "" : ": " + missingWhy));
             return out;
         }
         if (autoOpts != null && leaveOutside(id, name, work)) return out;

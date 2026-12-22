@@ -191,6 +191,9 @@ final class EnvioStore {
 
     synchronized long seq() { return seq; }
 
+    long exitSeen() { return prefs.getLong("exitSeen", 0); }
+    void exitSeen(long at) { prefs.edit().putLong("exitSeen", at).apply(); }
+
     long beat() { return prefs.getLong("beat", 0); }
 
     /** Eventos depois de `since`, mais o estado atual, em JSON (resposta do plugin para a tela). */
