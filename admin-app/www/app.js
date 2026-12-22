@@ -117,7 +117,8 @@
     apiBase: () => apiOrigin(),
     // Login do Google/Firebase (dez/2026): o motor renova o token sozinho e devolve o novo aqui.
     mediocreAuth: () => state.mauth,
-    saveMediocreAuth: (m) => adoptMauth(m, true),
+    nativeBusy: () => nativeRunning,
+    saveMediocreAuth: (m) => { if (adoptMauth(Object.assign({}, m, { at: Date.now() }), true)) pushMauth(); },
     site: {
       url: () => state.site || DEFAULT_SITE,
       headers: siteHeaders,
@@ -179,12 +180,15 @@
   function adoptMauth(m, fromRefresh) {
     if (!m || !m.refreshToken) return false;
     const cur = state.mauth;
-    if (fromRefresh && cur && cur.refreshToken === m.refreshToken && Number(m.idExp || 0) <= Number(cur.idExp || 0)) return false;
-    state.mauth = { refreshToken: m.refreshToken, idToken: m.idToken || (cur && cur.idToken) || "",
+    // Vale o login mais novo: um antigo guardado no serviço não pode voltar por cima do que foi feito agora.
+    if (fromRefresh && (cur ? Number(m.at || 0) <= Number(cur.at || 0) && (cur.at || Number(m.idExp || 0) <= Number(cur.idExp || 0)) : Number(m.at || 0) <= Number(state.mauthOut || 0) && state.mauthOut)) return false;
+    state.mauth = { at: Number(m.at) || (fromRefresh ? 0 : Date.now()), refreshToken: m.refreshToken, idToken: m.idToken || (cur && cur.idToken) || "",
       idExp: Number(m.idExp) || (cur && cur.idExp) || 0, email: m.email || (cur && cur.email) || "" };
     save();
     return true;
   }
+  /** Entrega ao serviço o login da tela (ou a saída), para o envio usar sempre o mesmo. */
+  function pushMauth() { if (Native && typeof Native.setMauth === "function") Native.setMauth({ mauth: state.mauth }).catch(() => {}); }
   /** Reconhece o login colado: a chave de renovação (refresh_token) crua, ou um JSON que a contenha. */
   function parseLogin(text) {
     const t = String(text || "").trim();
@@ -1222,6 +1226,10 @@
       case "auto-hold":
         clearInterval(countdown); autoInfo.hold = e.reason; setStatus(holdText(e.reason), true); renderAuto();
         break;
+      case "run-hold":
+        clearInterval(countdown); setStatus(`${e.reason} Tenta de novo sozinho em 15 min.`, true);
+        if (!quiet) toast(e.reason);
+        break;
       // Obras Shoujo e Shoujo 2: o automático lê as listas desses formatos e põe na fila as que não estão no site.
       case "pull-probe":
         autoInfo.pull = Object.assign(autoInfo.pull || {}, { label: e.label, probing: true });
@@ -1897,6 +1905,7 @@
     }
     const exp = jwtExpMs(token);
     adoptMauth({ refreshToken: refresh, idToken: token || "", idExp: exp > 0 ? exp : Date.now() + 50 * 60000, email: (d && d.email) || email }, false);
+    pushMauth();
   }
   $("mauth-login").onclick = async () => {
     const email = $("mauth-email").value.trim(), pass = $("mauth-pass").value;
@@ -1906,19 +1915,17 @@
       await mediocreLogin(email, pass);
       $("mauth-pass").value = ""; $("token-card").hidden = hasKey(); renderMauth();
       toast("Login feito! O app renova o acesso sozinho.");
-      if (autoRunning()) applyToAuto("Login feito: o automático religa com ele.");
     } catch (e) { toast(String((e && e.message) || e)); }
     finally { btn.disabled = false; btn.textContent = old; }
   };
   $("mauth-save").onclick = () => {
     const p = parseLogin($("mauth-input").value);
     if (!p) { toast("Não reconheci o login. Cole a chave de renovação que o texto mostrou."); return; }
-    state.mauth = { refreshToken: p.refreshToken, idToken: "", idExp: 0, email: p.email || "" };
-    save(); $("mauth-input").value = ""; $("token-card").hidden = hasKey(); renderMauth();
+    state.mauth = { at: Date.now(), refreshToken: p.refreshToken, idToken: "", idExp: 0, email: p.email || "" };
+    save(); pushMauth(); $("mauth-input").value = ""; $("token-card").hidden = hasKey(); renderMauth();
     toast("Login salvo. O app vai renovar o acesso sozinho.");
-    if (autoRunning()) applyToAuto("Login salvo: o automático religa com ele.");
   };
-  $("mauth-out").onclick = () => { state.mauth = null; save(); renderMauth(); $("token-card").hidden = hasKey(); toast("Saiu do login da MediocreScan."); };
+  $("mauth-out").onclick = () => { state.mauth = null; state.mauthOut = Date.now(); save(); pushMauth(); renderMauth(); $("token-card").hidden = hasKey(); toast("Saiu do login da MediocreScan."); };
   $("mauth-copy").onclick = async () => {
     try { await navigator.clipboard.writeText(MAUTH_SNIPPET); toast("Texto copiado. Cole no Console do computador."); }
     catch (_) { try { $("mauth-snippet").select(); } catch (e) { /* ok */ } toast("Selecionei o texto; copie com Ctrl+C."); }

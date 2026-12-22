@@ -30,6 +30,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - name: Testar o login do envio
+        run: |
+          mkdir -p /tmp/t/p
+          for f in test/LoginTest.java android-src/EnvioEngine.java android-src/Json.java; do sed 's/__PKG__/p/' "$f" > "/tmp/t/p/$(basename "$f")"; done
+          javac -encoding UTF-8 -d /tmp/t/o /tmp/t/p/*.java && java -cp /tmp/t/o p.LoginTest
       - name: Instalar o Capacitor
         run: npm install --no-audit --no-fund
       - name: Copiar o Capacitor para o app

@@ -137,6 +137,8 @@
      */
     async function firebaseBearer(fb, force) {
       if (!fb || !fb.refreshToken) return "";
+      // Com o serviço enviando, só ele renova: dois renovando ao mesmo tempo derrubam um ao outro.
+      if (deps.nativeBusy && deps.nativeBusy()) return fb.idToken || "servico";
       if (!force && fb.idToken && Number(fb.idExp) - deps.now() > 120000) return fb.idToken;
       let r;
       try {
@@ -191,7 +193,7 @@
           await netRetry("da MediocreScan", netFails++, "sem conexão"); continue;
         }
         if (kind === "api" && r.status >= 520 && r.status <= 530 && apiIdx < API_HOSTS.length - 1) { apiIdx++; continue; }
-        if (r.status === 401 && kind === "api" && fbOn && !fbRetried) {
+        if (r.status === 401 && kind === "api" && fbOn && !fbRetried && !(deps.nativeBusy && deps.nativeBusy())) {
           // O token do login venceu no meio: renova uma vez e tenta de novo.
           fbRetried = true; token = await firebaseBearer(fb, true);
           if (token) continue;
