@@ -18,7 +18,7 @@ public class EnvioBoot extends BroadcastReceiver {
             && !"android.intent.action.QUICKBOOT_POWERON".equals(action)) return;
         try {
             Map<String, Object> job = EnvioStore.get(context).loadJob();
-            if (job == null || !"auto".equals(Json.str(job.get("type")))) return;
+            if (job == null) return;
             EnvioWatch.schedule(context);
             EnvioWatch.wake(context);
         } catch (RuntimeException ignored) {

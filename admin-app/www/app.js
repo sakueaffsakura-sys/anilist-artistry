@@ -268,14 +268,23 @@
   setInterval(() => { if (nativeRunning && document.visibilityState === "visible") syncNative(); }, 30_000);
   /** Pede uma vez para o Android não "economizar bateria" no app, senão o envio para com a tela apagada. */
   async function askBattery() {
-    if (!Native || state.batteryAsked) return;
+    if (!Native || Date.now() - (Number(state.batteryAskedAt) || 0) < 24 * 3600_000) return;
     try {
       const r = await Native.batteryStatus();
       if (r && r.ignoring) return;
-      state.batteryAsked = true; save();
+      state.batteryAskedAt = Date.now(); save();
       if (confirm("Para o envio continuar com a tela apagada, permita que o BM Estúdio ignore a economia de bateria. Abrir a configuração agora?")) await Native.requestBatteryExemption();
     } catch (_) { /* segue sem a permissão */ }
   }
+  /** Aviso fixo enquanto a economia de bateria puder encerrar o envio com o app fechado. */
+  async function checkBattery() {
+    if (!Native || typeof Native.batteryStatus !== "function") return;
+    try { const r = await Native.batteryStatus(); $("battery-card").hidden = Boolean(r && r.ignoring); } catch (_) { /* sem a informação, sem aviso */ }
+  }
+  $("battery-allow").onclick = () => { if (Native) Native.requestBatteryExemption().catch(() => {}); };
+  $("battery-app").onclick = () => { if (Native) Native.openAppSettings().catch(() => {}); };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkBattery(); });
+  checkBattery();
   let note = { work: "", total: 0, done: 0 };
 
   /* ---------- utilidades ---------- */
