@@ -361,7 +361,7 @@
     }
 
     /** Abas de formato (05/12: o app é só para estes formatos). */
-    const FORMAT_TABS = ["shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
+    const FORMAT_TABS = ["comic", "comic2", "shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
     /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes | shoujo | shoujo2 | yaoi | yaoi2 | hentai. */
     async function list(kind, page) {
       const off = (size) => (page > 1 ? `offset=${(page - 1) * size}` : "");

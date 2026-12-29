@@ -3,11 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#14151b" />
+  <meta name="theme-color" content="#000000" />
   <title>Estúdio Better Mangá</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" />
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -66,7 +64,7 @@
     </header>
 
     <div id="token-card" class="card warn" hidden>
-      <p><strong>Falta entrar na MediocreScan.</strong> O site passou a pedir login com o Google. Entre em <strong>Ajustes → Entrar na MediocreScan</strong>. Você também pode colar uma chave aqui, se tiver.</p>
+      <p><strong>Falta entrar na MediocreScan.</strong> Entre em <strong>Ajustes → Entrar na MediocreScan</strong>. Você também pode colar uma chave aqui, se tiver.</p>
       <form id="form-token-inline" class="row">
         <input id="token-inline" type="password" autocomplete="off" placeholder="Chave da MediocreScan (opcional)" />
         <button class="btn primary" type="submit">Salvar</button>
@@ -92,6 +90,7 @@
     <!-- Painel -->
     <div id="view-panel" class="view" hidden>
       <section id="auto-card" class="auto-card" data-state="off" aria-live="polite">
+        <div id="auto-art" class="auto-art" aria-hidden="true"></div>
         <div class="auto-head">
           <p class="auto-label"><span class="pulse" aria-hidden="true"></span><span id="auto-label">Modo automático</span></p>
           <button id="auto-toggle" type="button" role="switch" class="switch big" aria-checked="false" aria-label="Modo automático"><span></span></button>
@@ -139,19 +138,21 @@
       </section>
 
       <div class="stats">
+        <div class="stat wide">
+          <div>
+            <span class="stat-k">Hoje</span><strong id="n-today">0</strong><span id="n-today-sub" class="stat-sub">capítulos enviados</span>
+          </div>
+          <div class="stat-week">
+            <div id="week-bars" class="spark" role="img" aria-label="Capítulos enviados por dia"></div>
+            <span class="stat-sub"><b id="n-week">0</b> em 7 dias</span>
+          </div>
+        </div>
         <button type="button" class="stat" data-go="#/fila">
           <span class="stat-k">Na fila</span><strong id="n-queue">–</strong><span id="n-queue-sub" class="stat-sub">obras esperando</span>
         </button>
         <button type="button" class="stat" data-go="#/pedidos">
           <span class="stat-k">Pedidos</span><strong id="n-requests">–</strong><span class="stat-sub">leitores esperando</span>
         </button>
-        <div class="stat">
-          <span class="stat-k">Hoje</span><strong id="n-today">0</strong><span id="n-today-sub" class="stat-sub">capítulos enviados</span>
-        </div>
-        <div class="stat">
-          <span class="stat-k">7 dias</span><strong id="n-week">0</strong>
-          <div id="week-bars" class="spark" role="img" aria-label="Capítulos enviados por dia"></div>
-        </div>
       </div>
 
       <div id="sent-today-box" hidden>
@@ -302,9 +303,15 @@
     <!-- Ajustes -->
     <div id="view-settings" class="view" hidden>
       <section class="set-group">
+        <h2 class="caption">Formatos</h2>
+        <div id="fmt-set" class="fmt-set" role="group" aria-label="Formatos que o automático puxa"></div>
+        <p class="hint set-note">O automático puxa todas as obras dos formatos marcados. Cada um inclui a versão 2 (Comic e Comic 2, Shoujo e Shoujo 2, Yaoi e Yaoi 2).</p>
+      </section>
+
+      <section class="set-group">
         <h2 class="caption">Velocidade</h2>
         <div class="segmented" role="tablist" aria-label="Ritmo do envio">
-          <button type="button" role="tab" data-speed="cycle" aria-selected="true">Ciclo de 15</button>
+          <button type="button" role="tab" data-speed="cycle" aria-selected="true">Em ciclos</button>
           <button type="button" role="tab" data-speed="safe" aria-selected="false">Segura (1/min)</button>
         </div>
         <div id="cycle-box" class="cycle-box card">
@@ -334,8 +341,8 @@
             <button type="button" role="switch" class="switch" data-auto="review" aria-checked="false" aria-label="Revisar as obras do site ao ligar"><span></span></button></li>
           <li id="sw-firstpass"><div><strong>Obras novas primeiro com 10 capítulos</strong><span>Cada obra nova entra no site logo com os primeiros capítulos. O resto vem depois que as outras novas tiverem os delas. Obras pedidas por leitores vão sempre inteiras.</span></div>
             <button type="button" role="switch" class="switch" data-auto="firstPass" aria-checked="false" aria-label="Obras novas primeiro com 10 capítulos"><span></span></button></li>
-          <li><div><strong>Só Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2</strong><span>O automático puxa todas as obras desses formatos da MediocreScan (algumas páginas a cada 10 min) e põe na fila as que ainda não estão no site. Obras de outros formatos ficam de fora. Desligado: todos os formatos, sem puxar listas inteiras.</span></div>
-            <button type="button" role="switch" class="switch" data-auto="pull" aria-checked="false" aria-label="Só Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2"><span></span></button></li>
+          <li><div><strong>Só os formatos marcados</strong><span>Lê as listas inteiras desses formatos (algumas páginas a cada 10 min) e põe na fila o que falta no site. O resto fica de fora. Desligado: aceita qualquer formato, sem puxar listas inteiras.</span></div>
+            <button type="button" role="switch" class="switch" data-auto="pull" aria-checked="false" aria-label="Só os formatos marcados"><span></span></button></li>
           <li><div><strong>Pôr obras novas na fila</strong><span>A cada 20 min, as obras novas e atualizadas da MediocreScan que ainda não estão no site entram na fila.</span></div>
             <button type="button" role="switch" class="switch" data-auto="discover" aria-checked="false" aria-label="Pôr obras novas na fila"><span></span></button></li>
           <li><div><strong>Atender pedidos sozinho</strong><span>Liga o pedido do leitor quando só uma obra da MediocreScan tem exatamente o mesmo nome.</span></div>

@@ -130,7 +130,7 @@ final class EnvioEngine {
      * o começo do nome sem espaços: "shoujo" pega Shoujo e Shoujo 2, "yaoi" pega Yaoi e Yaoi 2. O automático puxa
      * todas as obras deles e deixa de fora as dos outros formatos.
      */
-    static final String[] DEFAULT_FORMATS = { "hentai", "shoujo", "yaoi" };
+    static final String[] DEFAULT_FORMATS = { "comic", "shoujo", "yaoi", "hentai" };
     /** Obras por página nas listas da MediocreScan. */
     static final int PULL_PAGE = 30;
     /** Páginas lidas a cada olhada do automático (a cada 10 min) enquanto a varredura não acaba. */
@@ -2118,6 +2118,12 @@ final class EnvioEngine {
         return out;
     }
 
+    /** Algum formato escolhido ainda não tem número conhecido? */
+    private boolean missingFormat(List<String> keys) {
+        for (String k : keys) if (pullTargets(Collections.singletonList(k)).isEmpty()) return true;
+        return false;
+    }
+
     private String pullLabel(List<String> keys) {
         List<String> names = new ArrayList<>();
         for (Long id : pullTargets(keys)) {
@@ -2251,7 +2257,10 @@ final class EnvioEngine {
         // Números que as próprias listas trouxeram (formt_id) valem sem perguntar formato por formato.
         if (p.formatsAt == 0 && !targets.isEmpty()) { p.formatsAt = now; savePull(); }
         boolean stale = now - p.formatsAt > PULL_FORMATS_TTL_MS || p.probeV < 2;
-        if (targets.isEmpty() ? now - p.formatsAt >= PULL_PROBE_RETRY_MS : stale && full) {
+        // Formato ligado agora nos Ajustes (ex.: Comic) e ainda sem número conhecido: procura já, sem esperar 7 dias.
+        boolean missing = !targets.isEmpty() && missingFormat(opts.pull)
+            && (!String.join(",", opts.pull).equals(p.key) || now - p.formatsAt >= PULL_PROBE_RETRY_MS);
+        if (missing || (targets.isEmpty() ? now - p.formatsAt >= PULL_PROBE_RETRY_MS : stale && full)) {
             probeFormats(opts.pull);
             targets = pullTargets(opts.pull);
         }
@@ -2390,7 +2399,7 @@ final class EnvioEngine {
         log("Condições de volta: o automático continua.");
     }
 
-    /** Obras fora dos formatos do app (05/12: só Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2) vistas nesta sessão. */
+    /** Obras fora dos formatos marcados nos Ajustes, vistas nesta sessão. */
     private final Set<Long> outside = new HashSet<>();
 
     /** Formatos do automático (vazio = todos). */
