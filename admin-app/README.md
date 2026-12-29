@@ -36,13 +36,12 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   manutenção ou recusas seguidas da MediocreScan, espera 15 min e tenta de novo (`Retryable`) em vez de desligar;
   chave recusada ou sessão encerrada desligam. Uma obra que falha 2 vezes fica para depois. Se o Android fechar o
   app com o automático ligado, ele volta sozinho (serviço recriado ou ao abrir o app).
-- **Visual:** mesma identidade do site (tinta, papel, laranja; Sora nos títulos e Manrope no texto, carregadas
-  do Google Fonts, com fonte do sistema sem internet). O cartão do automático é um quadro de mangá (borda de papel,
-  sombra laranja, retícula no canto) com a obra da vez (capa, de onde veio: fila/pedido, atualizada ou conferência,
-  barra, "faltam ~N min" pelo ritmo medido) e a etapa do ciclo marcada. O Painel mostra fila, pedidos, capítulos de
-  hoje e um gráfico dos últimos 7 dias (contados no celular em `bm-estudio-dias`). A obra mostra fatos (formato,
-  status, capítulos, último, ID) e a barra de capítulos no site; a fila é numerada; "No site" mostra capítulos,
-  leituras e nota; pedidos mostram quantos leitores pediram e as observações como balões de fala.
+- **Visual (29/12):** preto, laranja `#f97316` e Inter, como o site. A fonte vai dentro do app (`www/fonts/inter.woff2`).
+  No Painel, a capa da obra que está sendo enviada ilumina o cartão do automático; no rodízio aparecem as capas com uma
+  barra cada. Fora do Painel, o automático vira uma barra de uma linha que abre o Painel ao toque.
+- **Desempenho (29/12):** sem `backdrop-filter`; `renderAuto`/`renderActivity` desenham no máximo uma vez por quadro e só com
+  a tela visível; histórico, sequência e capas são gravados em bloco (`flushNow`); as marcas das capas mudam sem recriar o
+  cartão (`paintMark`); listas abertas ficam 10 min na memória (`listMemo`), então voltar de uma obra não pede nada à API.
 - **Automático, mais esperto:** com "Obras novas primeiro com 10 capítulos" (ligado por padrão), obras novas da fila
   recebem os primeiros 10 capítulos e voltam para o fim da fila (`finish` com `defer`), para o catálogo crescer
   rápido; pedidas por leitores e obras pela metade vão inteiras; quando todas as novas têm os 10, o resto vem na
@@ -106,6 +105,9 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
     troca de chave no 401. As chaves ficam só no celular e saem dos diagnósticos.
   - Ritmo padrão v3: lotes de 5 capítulos, 8 s entre os pedidos do lote, pausa de 3 min, 20 s entre os outros
     pedidos; recusa seguida espera 2, 5, 10, 15 e 30 min. Dá folga para bem mais de 15 obras por dia.
+  - **29/12 (vale sobre as linhas abaixo):** Comic voltou. Os formatos puxados são escolhidos em Ajustes → Formatos
+    (`state.auto.formats`, padrão Comic, Shoujo, Yaoi e Hentai; Mangá e Yuri opcionais) e o Explorar abre em Comic. Ligar um
+    formato sem número conhecido procura na hora (`missingFormat`, `test/FormatosTest.java`).
   - O app é só para Hentai, Shoujo, Shoujo 2, Yaoi e Yaoi 2 (`DEFAULT_FORMATS`, chave "Só Hentai, Shoujo…" nos
     Ajustes): o automático puxa esses formatos inteiros, não descobre nem atualiza obras de outros formatos, e obra
     de outro formato aberta da fila sai da fila (`finish`) e fica de fora na sessão. "Enviar agora" de uma obra

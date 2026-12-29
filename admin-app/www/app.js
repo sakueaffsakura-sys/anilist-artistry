@@ -35,6 +35,10 @@
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
   state.auto = Object.assign({ on: true, review: true, discover: true, requests: true, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
+  // Formatos que o automático puxa (29/12: Comic voltou a pedido do dono). "comic" pega Comic e Comic 2, e assim por diante.
+  const PULL_FORMATS = [["comic", "Comic"], ["shoujo", "Shoujo"], ["yaoi", "Yaoi"], ["hentai", "Hentai"], ["manga", "Mangá"], ["yuri", "Yuri"]];
+  if (!Array.isArray(state.auto.formats)) state.auto.formats = ["comic", "shoujo", "yaoi", "hentai"];
+  const pullKeys = () => (state.auto.pull === false ? [] : PULL_FORMATS.map((f) => f[0]).filter((k) => state.auto.formats.includes(k)));
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
   // Ritmo: "cycle" (padrão: lote de 5 capítulos e pausa de 3 min) ou "safe" (1 pedido por minuto).
   if (state.speed !== "safe") state.speed = "cycle";
@@ -55,7 +59,7 @@
   };
   /** Capa ou, sem capa, um quadro com a inicial do título. */
   const coverImg = (src, title, cls) => src
-    ? el("img", { src, alt: "", loading: "lazy", className: cls || "" })
+    ? el("img", { src, alt: "", loading: "lazy", decoding: "async", className: cls || "" })
     : el("div", { className: `ph ${cls || ""}`, textContent: String(title || "?").trim().charAt(0).toUpperCase() });
   /** Lista de fatos (rótulo em cima, valor embaixo) para obra, gerenciamento e fila. */
   function fillFacts(dl, pairs) {
@@ -64,8 +68,10 @@
     dl.hidden = !dl.children.length;
   }
   /** Capas já vistas (fila, listas, site), para o painel mostrar a obra que o automático está enviando. */
-  const covers = new Map();
-  const rememberCover = (id, src) => { if (id && src) covers.set(Number(id), src); };
+  const COVERS_KEY = "bm-estudio-capas";
+  let coversDirty = false;
+  const covers = new Map((() => { try { return JSON.parse(localStorage.getItem(COVERS_KEY) || "[]"); } catch (_) { return []; } })());
+  const rememberCover = (id, src) => { const k = Number(id); if (k && src && covers.get(k) !== src) { covers.delete(k); covers.set(k, src); coversDirty = true; flushSoon(); } };
 
   /* ---------- conta ---------- */
   async function authRequest(grant, body) {
@@ -210,7 +216,7 @@
   function handleNative(e) {
     if (!e || typeof e.seq !== "number" || e.seq <= lastSeq) return;
     lastSeq = e.seq;
-    try { localStorage.setItem(SEQ_KEY, String(lastSeq)); } catch (_) { /* ok */ }
+    seqDirty = true; flushSoon();
     if (e.type === "session") { adoptSession(e.session); return; }
     if (e.type === "mauth") { adoptMauth(e.mauth, true); return; }
     if (e.type === "site-moved") {
@@ -240,13 +246,14 @@
         if (typeof r.seq === "number" && r.seq < lastSeq) { lastSeq = 0; } // dados do app apagados: recomeça a contagem
         if (r.session) adoptSession(r.session);
         if (r.mauth) adoptMauth(r.mauth, true);
-        if (r.stats && typeof r.stats === "object") { nativeStats = r.stats; renderDays(); if (!$("view-panel").hidden) renderSentToday(); }
+        if (r.stats && typeof r.stats === "object") { nativeStats = r.stats; renderDays(); if (!$("view-panel").hidden) renderSentToday(); else if (!$("view-history").hidden) renderHistory(); }
         const fresh = (r.events || []).filter((e) => e && e.seq > lastSeq).sort((a, b) => a.seq - b.seq);
         if (fresh.length) fresh.forEach(handleNative);
         else if (r.running) (r.snapshot || []).forEach((e) => onEngineEvent(Object.assign({}, e, { silent: true })));
         const was = nativeRunning;
         nativeRunning = Boolean(r.running);
         if (nativeRunning && r.job && r.job.type) jobType = r.job.type;
+        $("sender").classList.toggle("auto", autoRunning());
         if (nativeRunning) { showRunning(); if (!$("run-status").textContent) setStatus("Enviando em segundo plano…"); }
         else if (nativeWaiters.length) { const w = nativeWaiters; nativeWaiters = []; w.forEach((f) => f(null)); }
         if (was && !nativeRunning) setTimeout(() => { if (!busy()) { $("sender-run").hidden = true; $("sender-idle").hidden = false; repaint(); } }, 6000);
@@ -258,7 +265,7 @@
   }
   /** Começa um envio no serviço; devolve false se o Android não deixar (aí a tela envia). */
   async function startNative(job) {
-    nativeRunning = true; jobType = job.type; showRunning(); renderAuto();
+    nativeRunning = true; jobType = job.type; $("sender").classList.toggle("auto", job.type === "auto"); showRunning(); renderAuto();
     try { await Native.startJob({ job, config: nativeConfig() }); return true; }
     catch (e) { nativeRunning = false; jobType = null; renderAuto(); log(`Envio em segundo plano indisponível (${e && e.message ? e.message : e}). Enviando pela tela.`); return false; }
   }
@@ -380,15 +387,15 @@
 
   /* ---------- rotas (# para o botão voltar do Android funcionar) ---------- */
   const TABS = { explorar: "Explorar", buscar: "Buscar", fila: "Fila do site" };
-  // 05/12 (pedido do dono): o app é só para Shoujo, Shoujo 2, Yaoi, Yaoi 2 e Hentai; o Explorar mostra só esses formatos.
-  const FORMAT_CHIPS = ["shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
-  const CHIPS = { explorar: [["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
-  let chip = { explorar: "shoujo" };
+  const FORMAT_CHIPS = ["comic", "comic2", "shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
+  const CHIPS = { explorar: [["comic", "Comic"], ["comic2", "Comic 2"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
+  let chip = { explorar: FORMAT_CHIPS.includes(state.chip) ? state.chip : "comic" };
   let current = { tab: "painel" };
   window.addEventListener("hashchange", route);
   function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
   function route() {
     if ($("main").hidden) return;
+    const wasList = !$("view-list").hidden && current.tab; stashList();
     const h = location.hash.replace(/^#\/?/, "");
     const [kind, id, extra] = h.split("/");
     if (kind === "obra" && /^\d+$/.test(id)) return openWork(Number(id));
@@ -401,10 +408,11 @@
     if (kind === "pedido" && id) return openPick(decodeURIComponent(id));
     // Endereços antigos (Recentes/Novas viraram filtros de Explorar).
     if (kind === "recentes" || kind === "novas") { chip.explorar = kind === "novas" ? "novas" : "atualizadas"; return openTab("explorar"); }
-    if (TABS[kind]) return openTab(kind);
+    if (TABS[kind]) return openTab(kind, wasList === kind);
     openPanel();
   }
   function setView(v, title, back) {
+    $("sender").classList.toggle("auto", autoRunning());
     ["panel", "list", "work", "reader", "site", "manage", "requests", "pick", "settings", "history"].forEach((n) => { $(`view-${n}`).hidden = n !== v; });
     document.body.classList.toggle("on-panel", v === "panel");
     $("page-title").textContent = title; $("back").hidden = !back; $("brand").hidden = Boolean(back);
@@ -419,8 +427,28 @@
 
   /* ---------- listas ---------- */
   let page = 1, rows = [], loading = false, query = "", lastRaw = null;
-  function openTab(tab) {
-    current = { tab }; page = 1; rows = []; lastRaw = null; pickGroup = null;
+  // Listas já abertas: voltar de uma obra (ou trocar de formato) mostra na hora, no mesmo lugar, sem pedir tudo de novo.
+  const listMemo = new Map(), LIST_TTL = 10 * 60_000;
+  let loadSeq = 0;
+  const listKey = () => (current.tab === "explorar" ? `e:${chip.explorar}` : current.tab === "buscar" ? `b:${query}` : null);
+  function stashList() {
+    const k = listKey();
+    if ($("view-list").hidden || !k || loading || pickView || !rows.length || !$("grid").children.length) return;
+    const nodes = document.createDocumentFragment(), top = window.scrollY; nodes.append(...$("grid").children);
+    listMemo.delete(k); listMemo.set(k, { at: Date.now(), page, rows, scanned, lastRaw, nodes, more: $("more").hidden, top });
+    if (listMemo.size > 6) listMemo.delete(listMemo.keys().next().value);
+  }
+  function restoreList() {
+    const k = listKey(), m = k && listMemo.get(k);
+    if (!m || Date.now() - m.at > LIST_TTL) return false;
+    listMemo.delete(k);
+    page = m.page; rows = m.rows; scanned = m.scanned; lastRaw = m.lastRaw;
+    $("grid").append(m.nodes); $("more").hidden = m.more;
+    repaint(); window.scrollTo(0, m.top);
+    return true;
+  }
+  function openTab(tab, fresh) {
+    current = { tab }; page = 1; rows = []; lastRaw = null; pickGroup = null; loadSeq++; loading = false;
     setView("list", TABS[tab], false);
     navCurrent(tab);
     const chips = CHIPS[tab];
@@ -428,12 +456,14 @@
     if (chips) chips.forEach(([k, label]) => {
       const b = el("button", { type: "button", textContent: label });
       b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(chip[tab] === k));
-      b.onclick = () => { chip[tab] = k; pickView = null; openTab(tab); };
+      b.onclick = () => { stashList(); const same = chip[tab] === k; chip[tab] = k; state.chip = k; save(); pickView = null; openTab(tab, same); };
+      if (chip[tab] === k) requestAnimationFrame(() => b.scrollIntoView({ inline: "center", block: "nearest" }));
       $("chips").append(b);
     });
     $("form-search").hidden = tab !== "buscar";
     clearList();
     if (tab === "buscar" && !query) { empty("Digite o nome da obra ou o número do ID."); updateSendAll(); return; }
+    if (!fresh && restoreList()) return;
     loadPage();
   }
   function clearList() { document.querySelectorAll(".fmt-pick").forEach((x) => x.remove()); $("grid").innerHTML = ""; $("groups").innerHTML = ""; $("list-meta").textContent = ""; $("more").hidden = true; $("list-empty").hidden = true; }
@@ -445,16 +475,17 @@
     if (loading) return;
     const tab = current.tab;
     if (!hasKey() && tab !== "fila") { $("token-card").hidden = false; empty("Entre na MediocreScan (Ajustes) para ver as obras."); return; }
+    const my = ++loadSeq, stale = () => my !== loadSeq;
     loading = true; $("more").hidden = true; $("list-empty").hidden = true; $("list-meta").textContent = "Carregando…";
     try {
       let works = [], pageable = false;
       if (tab === "fila") {
-        const p = await engine.plan(); lastRaw = p;
+        const p = await engine.plan(); if (stale()) return; lastRaw = p;
         return renderQueue(p.items || [], Number(p.queueTotal) || 0);
       } else if (tab === "explorar" && chip.explorar === "listas") {
-        const r = await engine.lists(); lastRaw = r.raw; return renderGroups(r.lists);
+        const r = await engine.lists(); if (stale()) return; lastRaw = r.raw; return renderGroups(r.lists);
       } else if (tab === "explorar" && chip.explorar === "leitura") {
-        const r = await engine.reading(); lastRaw = r.raw; return renderReading(r.chapters);
+        const r = await engine.reading(); if (stale()) return; lastRaw = r.raw; return renderReading(r.chapters);
       } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
       else if (tab === "explorar" && pickView && pickView.key === chip.explorar) {
         if (page === 1) $("grid").before(pickBar());
@@ -465,15 +496,15 @@
         if (page === 1) scanned = 0;
         let found = [], last = [];
         for (let i = 0; i < 4; i++) {
-          const r = await engine.list(chip.explorar, page); lastRaw = r.raw; last = r.works; scanned += last.length;
-          await refreshMarks(last.map((w) => w.id));
+          const r = await engine.list(chip.explorar, page); if (stale()) return; lastRaw = r.raw; last = r.works; scanned += last.length;
+          await refreshMarks(last.map((w) => w.id)); if (stale()) return;
           found = found.concat(last.filter((w) => worthShowing(w) && !rows.some((x) => x.id === w.id) && !found.some((x) => x.id === w.id)));
           if (last.length < 30 || found.length >= 9) break;
           page++;
           $("list-meta").textContent = `Procurando obras que faltam… ${scanned.toLocaleString("pt-BR")} olhadas`;
         }
         rows = rows.concat(found);
-        found.forEach((w) => $("grid").append(card(w)));
+        $("grid").append(...found.map(card));
         $("more").hidden = last.length < 30;
         if (!rows.length) $("list-meta").textContent = `${scanned.toLocaleString("pt-BR")} olhadas`;
         if (!rows.length) empty(last.length < 30 ? "Tudo deste formato já está no site e em dia." : "Nada faltando por aqui ainda. Toque em Carregar mais para olhar mais obras.");
@@ -483,23 +514,32 @@
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
         const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas";
       }
+      if (stale()) return;
       const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
       rows = rows.concat(fresh);
-      await refreshMarks(fresh.map((w) => w.id));
-      fresh.forEach((w) => $("grid").append(card(w)));
+      await refreshMarks(fresh.map((w) => w.id)); if (stale()) return;
+      $("grid").append(...fresh.map(card));
       $("more").hidden = !pageable || works.length === 0;
       if (!rows.length) empty(tab === "fila" ? "A fila do site está vazia." : "Nenhuma obra encontrada.");
     } catch (e) {
+      if (stale()) return;
       if (!rows.length) { empty(e.message); if (e.candidates && e.candidates.length && tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) showPick(e.candidates); }
       else toast(e.message);
     }
-    finally { loading = false; updateMeta(); updateSendAll(); }
+    finally { if (!stale()) { loading = false; updateMeta(); updateSendAll(); } }
+  }
+  /** Marca da capa (publicada, na fila, capítulo novo): troca só ela, sem recarregar a imagem. */
+  function paintMark(c, w) {
+    const s = statusOf(w.id), news = hasNewCaps(w) ? Math.round(lastCap(w) - marks.latest.get(w.id)) : 0, sig = `${s}|${news}`;
+    if (c.dataset.sig === sig) return;
+    c.dataset.sig = sig;
+    const cover = c.querySelector(".cover"), old = cover.querySelector(".mark");
+    if (old) old.remove();
+    if (news) cover.append(el("span", { className: "mark news", textContent: `+${news.toLocaleString("pt-BR")}`, title: "Tem capítulo novo na MediocreScan" }));
+    else if (s !== "new") cover.append(el("span", { className: `mark ${s}`, textContent: s === "ok" ? "✓" : "Fila", title: s === "ok" ? "Publicada no site" : "Na fila do site" }));
   }
   function card(w) {
-    const s = statusOf(w.id);
-    const cover = el("div", { className: "cover" }, w.cover ? el("img", { src: w.cover, alt: "", loading: "lazy" }) : null);
-    if (hasNewCaps(w)) cover.append(el("span", { className: "mark news", textContent: `+${Math.round(lastCap(w) - marks.latest.get(w.id)).toLocaleString("pt-BR")} cap.`, title: "Tem capítulo novo na MediocreScan" }));
-    else if (s !== "new") cover.append(el("span", { className: `mark ${s}`, textContent: s === "ok" ? "✓" : "Fila", title: s === "ok" ? "Publicada no site" : "Na fila do site" }));
+    const cover = el("div", { className: "cover" }, coverImg(w.cover, w.title));
     const flags = [w.isAi ? "IA" : null, w.isOfficial ? "Oficial" : null, w.isNovel ? "Novel" : null].filter(Boolean);
     if (flags.length) cover.append(el("div", { className: "flags" }, ...flags.map((f) => el("span", { className: "flag", textContent: f }))));
     rememberCover(w.id, w.cover);
@@ -508,6 +548,7 @@
     const b = el("button", { type: "button", className: "card-work" }, cover, el("p", { className: "name", textContent: w.title }), sub.children.length ? sub : null);
     b.dataset.id = String(w.id);
     b.onclick = () => go(`#/obra/${w.id}`);
+    paintMark(b, w);
     return b;
   }
   function renderGroups(lists) {
@@ -548,7 +589,7 @@
       ? `Ordem do automático: ${a.works} obras ao mesmo tempo${a.perWork > 0 ? `, ${a.perWork} capítulos para cada uma por vez` : ""}. Entram primeiro as pedidas por leitores e as obras do site que ganharam capítulos, depois a ordem da fila. "Agora" manda uma obra na frente de tudo.`
       : `Ordem do automático: pedidas por leitores, depois obras do site que ganharam capítulos na MediocreScan, depois ${a.firstPass > 0 ? `os primeiros ${a.firstPass} capítulos de cada obra nova e então o resto` : "a ordem de chegada"}.`;
     const more = totalAll > items.length ? ` Mostrando as ${items.length} primeiras de ${totalAll.toLocaleString("pt-BR")}.` : "";
-    $("groups").append(el("p", { className: "list-meta" }, document.createTextNode(order + more + (known ? ` Faltam ${known.toLocaleString("pt-BR")} capítulos nas obras já começadas${rate ? ` (~${Math.max(1, Math.round(known / rate))} h no ritmo atual)` : ""}.` : ""))));
+    $("groups").append(el("details", { className: "queue-order" }, el("summary", { textContent: "Como a fila anda" }), el("p", { className: "hint" }, document.createTextNode(order + more + (known ? ` Faltam ${known.toLocaleString("pt-BR")} capítulos nas obras já começadas${rate ? ` (~${Math.max(1, Math.round(known / rate))} h no ritmo atual)` : ""}.` : "")))));
     const clear = el("button", { type: "button", className: "btn ghost small", textContent: "Esvaziar a fila" });
     clear.onclick = async () => {
       if (busy() && !autoRunning()) { toast("Pare o envio antes de mexer na fila."); return; }
@@ -1154,6 +1195,8 @@
       toast(auto ? `${n || items.length} obra(s) na fila: o automático envia em seguida.` : `${n} obra(s) na fila do site: vão no próximo envio da fila.`);
     } catch (e) { toast(e.message); }
   }
+  // No automático a barra é só um resumo: tocar nela abre o Painel (é lá que ele desliga).
+  $("sender-run").addEventListener("click", (e) => { if (autoRunning() && !e.target.closest("button, summary")) go("#/painel"); });
   $("stop").onclick = () => {
     if (autoRunning()) { state.auto.on = false; save(); }
     if (nativeRunning && NATIVE) Native.stopJob().catch(() => {}); else engine.stop();
@@ -1161,7 +1204,8 @@
   };
   function repaint() {
     if (managed && !$("view-manage").hidden) $("m-sync").hidden = !managed.work.source_mediocre_id || busy();
-    document.querySelectorAll(".card-work").forEach((c) => { const id = Number(c.dataset.id); const w = rows.find((r) => r.id === id); if (w) c.replaceWith(card(w)); });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    document.querySelectorAll(".card-work").forEach((c) => { const w = byId.get(Number(c.dataset.id)); if (w && w.chapters) paintMark(c, w); });
     renderSiteStatus(); updateMeta(); updateSendAll();
   }
   function setStatus(text, warn) {
@@ -1176,15 +1220,34 @@
   /* Histórico guardado no celular: sobrevive se o app fechar, para sabermos por que o envio parou. */
   const LOG_KEY = "bm-estudio-log";
   function saveLog(line) {
-    try { const all = JSON.parse(localStorage.getItem(LOG_KEY) || "[]"); all.unshift(line); localStorage.setItem(LOG_KEY, JSON.stringify(all.slice(0, 300))); } catch (_) { /* sem armazenamento */ }
+    const all = logLines(); all.unshift(line); if (all.length > 300) all.length = 300;
+    logDirty = true; flushSoon();
   }
+  // Ao reabrir o app chegam centenas de eventos: guarda tudo de uma vez, em vez de regravar o histórico a cada linha.
+  let logMemo = null, logDirty = false, seqDirty = false, flushTimer = null;
+  function logLines() { if (!logMemo) { try { logMemo = JSON.parse(localStorage.getItem(LOG_KEY) || "[]") || []; } catch (_) { logMemo = []; } } return logMemo; }
+  function flushSoon() { if (!flushTimer) flushTimer = setTimeout(flushNow, 800); }
+  function flushNow() {
+    clearTimeout(flushTimer); flushTimer = null;
+    try {
+      if (logDirty) localStorage.setItem(LOG_KEY, JSON.stringify(logLines()));
+      if (coversDirty) localStorage.setItem(COVERS_KEY, JSON.stringify([...covers].slice(-400)));
+      if (seqDirty) localStorage.setItem(SEQ_KEY, String(lastSeq));
+    } catch (_) { /* sem armazenamento */ }
+    logDirty = seqDirty = coversDirty = false;
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushNow(); });
+  window.addEventListener("pagehide", flushNow);
+  /** Junta vários pedidos de desenho no mesmo quadro da tela. */
+  const frame = (fn) => { let on = false; return () => { if (on) return; on = true; requestAnimationFrame(() => { on = false; fn(); }); }; };
   function log(text, at) {
     const d = at ? new Date(at) : new Date();
     const line = `${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} ${text}`;
     saveLog(line);
     const li = el("li", { textContent: line.slice(6) }); const ol = $("log"); ol.prepend(li); while (ol.children.length > 40) ol.lastChild.remove();
-    if (!$("view-panel").hidden) renderActivity();
+    paintActivity();
   }
+  const paintActivity = frame(() => { if (!$("view-panel").hidden) renderActivity(); else if (!$("view-history").hidden) renderHistory(); });
   /** Marca que um envio está rodando; se o app reabrir com a marca, o envio foi cortado no meio. */
   const RUN_KEY = "bm-estudio-run";
   const markRun = (what) => { try { localStorage.setItem(RUN_KEY, JSON.stringify({ what, at: Date.now() })); } catch (_) { /* ok */ } };
@@ -1193,7 +1256,7 @@
   const AUTO_RESUME_MS = 15 * 60_000;
   const clearRun = () => { try { localStorage.removeItem(RUN_KEY); } catch (_) { /* ok */ } };
   function interruptedRun() { try { return JSON.parse(localStorage.getItem(RUN_KEY) || "null"); } catch (_) { return null; } }
-  function count(ms, render) { clearInterval(countdown); const end = Date.now() + ms; const tick = () => { const s = Math.max(0, Math.ceil((end - Date.now()) / 1000)); render(s); if (s <= 0) clearInterval(countdown); }; tick(); countdown = setInterval(tick, 1000); }
+  function count(ms, render) { clearInterval(countdown); const end = Date.now() + ms; const tick = () => { const s = Math.max(0, Math.ceil((end - Date.now()) / 1000)); if (!document.hidden) render(s); if (s <= 0) clearInterval(countdown); }; tick(); countdown = setInterval(tick, 1000); }
   /** Quanto falta de uma espera, descontando o tempo desde o evento (eventos lidos depois de reabrir). */
   const remaining = (e) => Math.max(0, (Number(e.ms) || 0) - (e.at ? Date.now() - e.at : 0));
   const mmss = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`);
@@ -1456,24 +1519,28 @@
     const max = Math.max(1, ...week.map((x) => x.caps));
     $("n-week").textContent = week.reduce((n, x) => n + x.caps, 0).toLocaleString("pt-BR");
     const bars = $("week-bars"); bars.innerHTML = "";
-    week.forEach((x, i) => bars.append(el("span", { className: i === 6 ? "now" : "", title: `${x.d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit" })}: ${x.caps}` }, el("i", { style: `height:${Math.max(x.caps ? 12 : 4, Math.round((x.caps / max) * 100))}%` }))));
+    week.forEach((x, i) => bars.append(el("span", { className: i === 6 ? "now" : "", title: `${x.d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit" })}: ${x.caps}` }, el("i", { style: `--h:${Math.max(x.caps ? 10 : 4, Math.round((x.caps / max) * 100))}%` }), el("em", { textContent: x.d.toLocaleDateString("pt-BR", { weekday: "narrow" }) }))));
     bars.setAttribute("aria-label", `Capítulos por dia nos últimos 7 dias: ${week.map((x) => x.caps).join(", ")}`);
   }
   /* Obras enviadas (com capa e capítulos), para "Enviadas hoje" e o ritmo por hora. */
   const SENT_KEY = "bm-estudio-envios";
-  function localRecords() { try { return JSON.parse(localStorage.getItem(SENT_KEY) || "[]") || []; } catch (_) { return []; } }
+  let sentMemo = null, recMemo = null;
+  function localRecords() { if (!sentMemo) { try { sentMemo = JSON.parse(localStorage.getItem(SENT_KEY) || "[]") || []; } catch (_) { sentMemo = []; } } return sentMemo; }
   function records() {
+    if (recMemo && recMemo.stats === nativeStats) return recMemo.list;
     const mine = localRecords();
     const nat = nativeStats && Array.isArray(nativeStats.sent)
       ? nativeStats.sent.map((r) => ({ at: Number(r.at) || 0, id: Number(r.id), name: r.name || `Obra ${r.id}`, added: Number(r.added) || 0, later: Number(r.later) || 0, cover: covers.get(Number(r.id)) || null }))
       : [];
-    return mine.concat(nat).sort((a, b) => b.at - a.at);
+    recMemo = { stats: nativeStats, list: mine.concat(nat).sort((a, b) => b.at - a.at) };
+    return recMemo.list;
   }
   function addRecord(e, at) {
     if (!e || !e.id) return;
     const list = localRecords();
     list.unshift({ at: at || Date.now(), id: e.id, name: e.name || `Obra ${e.id}`, added: Number(e.added) || 0, later: Number(e.later) || 0, cover: covers.get(Number(e.id)) || null });
-    try { localStorage.setItem(SENT_KEY, JSON.stringify(list.slice(0, 150))); } catch (_) { /* ok */ }
+    list.length = Math.min(list.length, 150); recMemo = null;
+    try { localStorage.setItem(SENT_KEY, JSON.stringify(list)); } catch (_) { /* ok */ }
     if (!$("view-panel").hidden) renderSentToday();
   }
   /** Capítulos por hora nas últimas 3 h (pelo que este celular enviou), ou 0 sem dados suficientes. */
@@ -1500,7 +1567,7 @@
   }
   let queueAsked = 0;
   function setPanelNumbers(queue, requests) {
-    if (typeof queue === "number") { $("n-queue").textContent = String(queue); $("queue-dot").hidden = queue <= 0; }
+    if (typeof queue === "number") { $("n-queue").textContent = queue.toLocaleString("pt-BR"); $("queue-dot").hidden = queue <= 0; }
     if (typeof requests === "number") $("n-requests").textContent = String(requests);
     $("n-queue-sub").textContent = queueAsked ? `${queueAsked} pedida${queueAsked === 1 ? "" : "s"} por leitores` : "obras esperando";
   }
@@ -1519,7 +1586,14 @@
     : p.review > 0 ? `Revisão: obra ${p.review} de ${p.reviewTotal}` : PICK_TEXT[p.source] || "";
   const plural = (n, one, many) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
   const hhmm = (t) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  function renderAuto() {
+  /** Muitos eventos por segundo viram um desenho só, e nenhum com o Painel fora da tela. */
+  const renderAuto = frame(() => { if (!$("view-panel").hidden) renderAutoNow(); });
+  let nowSig = "", artSrc = null;
+  function setArt(src) {
+    if (src === artSrc) return;
+    artSrc = src; $("auto-art").style.backgroundImage = src ? `url("${String(src).replace(/["\\\n]/g, "")}")` : "";
+  }
+  function renderAutoNow() {
     const on = autoRunning(), other = busy() && !on, sw = $("auto-toggle");
     const hold = on ? autoInfo.hold : null;
     const rv = on ? autoInfo.review : null;
@@ -1546,7 +1620,8 @@
     $("auto-now").hidden = Boolean(wh) || (!sending && !(hold && sendingId != null));
     if (!$("auto-now").hidden) {
       const cov = $("auto-cover"), src = covers.get(Number(sendingId));
-      cov.innerHTML = ""; cov.append(coverImg(src, note.work));
+      const sig = `${sendingId}|${src || ""}`;
+      if (sig !== nowSig) { nowSig = sig; cov.innerHTML = ""; cov.append(coverImg(src, note.work)); }
       $("auto-work").textContent = note.work || `Obra ${sendingId}`;
       const p = autoInfo.pick && autoInfo.pick.id === sendingId ? autoInfo.pick : null;
       $("auto-why").textContent = p ? pickText(p) : "";
@@ -1554,6 +1629,8 @@
       $("auto-eta").textContent = eta();
     }
     renderWheel(wh);
+    const lead = wh ? focusSlot || wh.slots[0] : null;
+    setArt(lead ? lead.cover || covers.get(Number(lead.id)) || null : sending ? covers.get(Number(sendingId)) || null : null);
     // Revisão das obras do site: quantas já foram conferidas e quantas tinham capítulo novo.
     $("auto-review").hidden = !rv || hold != null;
     if (rv && !hold) {
@@ -1575,7 +1652,7 @@
     // Durante a revisão, o quadro dela já mostra o andamento.
     sub.hidden = !on || Boolean(rv);
     if (on && !rv) {
-      const parts = [`${(autoInfo.added || 0).toLocaleString("pt-BR")} capítulo(s) em ${autoInfo.works || 0} obra(s) desde que ligou.`];
+      const parts = !autoInfo.added ? [] : [`${(autoInfo.added || 0).toLocaleString("pt-BR")} capítulo(s) em ${autoInfo.works || 0} obra(s) desde que ligou.`];
       if (autoInfo.updates) parts.push(`${autoInfo.updates} obra(s) atualizada(s) esperando a vez.`);
       const pl = autoInfo.pull;
       if (pl && state.auto.pull !== false && !pl.probing && (pl.seen || pl.queued)) {
@@ -1585,7 +1662,7 @@
       if (!rv && lr && lr.at) parts.push(typeof lr.checked === "number"
         ? `Última revisão às ${hhmm(lr.at)}: ${plural(lr.checked, "obra", "obras")}, ${lr.news ? `${lr.news} com capítulos novos (+${lr.added})` : "todas em dia"}.`
         : `Última revisão às ${hhmm(lr.at)}.`);
-      sub.textContent = parts.join(" ");
+      sub.textContent = parts.join(" "); sub.hidden = !parts.length;
     }
     $("sender").classList.toggle("auto", on);
     const rate = ratePerHour();
@@ -1593,7 +1670,7 @@
     const speed = state.speed === "safe" ? "ritmo seguro" : cap ? `lotes de ${cap} (recusa)` : `lotes de ${state.cycle.batch}`;
     const lb = autoInfo.lastBatch;
     $("auto-rate").textContent = on ? [speed, lb && lb.n > 1 ? `último em ${mmss(Math.round(lb.ms / 1000))}` : "", rate ? `~${rate}/h feitos` : ""].filter(Boolean).join(" · ") : "";
-    $("q-send").hidden = busy() || !(Number($("n-queue").textContent) > 0);
+    $("q-send").hidden = busy() || $("queue-dot").hidden;
   }
   /** Obras do rodízio no Painel: a escolhida primeiro, depois as outras com o quanto já receberam desta vez. */
   let wheelOpen = false;
@@ -1604,18 +1681,25 @@
     const got = slots.reduce((n, x) => n + (Number(x.got) || 0), 0), want = slots.reduce((n, x) => n + (Number(x.total) || 0), 0);
     $("wh-title").textContent = focusSlot ? "Escolhida por você" : `${plural(others.length, "obra", "obras")} ao mesmo tempo`;
     $("wh-count").textContent = focusSlot ? `${focusSlot.got} de ${focusSlot.total}` : `${got.toLocaleString("pt-BR")} de ${want.toLocaleString("pt-BR")}`;
-    const list = $("wh-list"); list.innerHTML = "";
-    const show = wheelOpen ? others : others.slice(0, focusSlot ? 3 : 5);
-    const row = (x, extra) => {
-      const total = Number(x.total) || 0, gotN = Number(x.got) || 0, pct = total ? Math.round((gotN / total) * 100) : 0;
-      const bar = el("div", { className: "bar ok" }, el("span", { style: `width:${gotN > 0 ? Math.max(3, pct) : 0}%` }));
-      const head = el("div", { className: "min0" }, x.focus ? el("span", { className: "tag", textContent: "Na frente de tudo" }) : null,
-        el("p", { className: "t", textContent: x.name || `Obra ${x.id}` }), bar);
-      return el("li", { className: `wh-row${extra || ""}` }, coverImg(x.cover || covers.get(Number(x.id)), x.name), head,
-        el("span", { className: "n", textContent: `${gotN}/${total}` }));
-    };
-    if (focusSlot) list.append(row(focusSlot, " focus"));
-    show.forEach((x) => list.append(row(x, focusSlot ? " wait" : "")));
+    const list = $("wh-list"), show = wheelOpen ? others : others.slice(0, 5);
+    // Mesmas obras de antes: mexe só nos números e nas barras, sem recriar as capas.
+    const shown = (focusSlot ? [focusSlot] : []).concat(show), sig = shown.map((x) => `${x.id}${x.focus ? "f" : ""}${x.cover || ""}`).join("|");
+    if (list.dataset.sig !== sig) {
+      list.dataset.sig = sig; list.innerHTML = "";
+      shown.forEach((x) => {
+        const b = el("button", { type: "button", title: x.name || "", ariaLabel: x.name || `Obra ${x.id}` },
+          el("div", { className: "cover" }, coverImg(x.cover || covers.get(Number(x.id)), x.name)),
+          el("div", { className: "min0" }, x.focus ? el("p", { className: "t", textContent: x.name || `Obra ${x.id}` }) : null,
+            el("div", { className: "bar ok" }, el("span")), el("span", { className: "n" })));
+        b.onclick = () => go(`#/obra/${x.id}`);
+        list.append(el("li", { className: `wh-tile${x.focus ? " focus" : focusSlot ? " wait" : ""}` }, b));
+      });
+    }
+    shown.forEach((x, i) => {
+      const total = Number(x.total) || 0, gotN = Number(x.got) || 0, li = list.children[i];
+      li.querySelector(".bar span").style.width = `${gotN > 0 && total ? Math.max(4, Math.round((gotN / total) * 100)) : 0}%`;
+      li.querySelector(".n").textContent = `${gotN}/${total}`;
+    });
     const hiddenN = others.length - show.length;
     $("wh-more").hidden = hiddenN <= 0 && !wheelOpen;
     $("wh-more").textContent = wheelOpen ? "Mostrar menos" : `Ver todas (${others.length})`;
@@ -1629,6 +1713,17 @@
     const left = Math.round(((note.total - note.done) * ms) / doneHere / 60_000);
     return left < 1 ? "termina já" : left < 60 ? `faltam ~${left} min` : `faltam ~${Math.floor(left / 60)} h ${String(left % 60).padStart(2, "0")}`;
   }
+  /** O automático com as opções de agora (também ao religar um trabalho guardado por uma versão antiga). */
+  function autoJob() {
+    const a = state.auto;
+    return { type: "auto", review: a.review !== false, discover: a.discover, requests: a.requests, wifiOnly: a.wifiOnly, chargingOnly: a.chargingOnly, firstPass: a.firstPass,
+      works: a.works, perWork: a.perWork, pull: pullKeys() };
+  }
+  /** O serviço religou sozinho com os formatos antigos (app atualizado): religa com os de agora. */
+  function checkAutoFormats(job) {
+    if (!job || job.type !== "auto" || !autoRunning()) return;
+    if ((job.pull || []).slice().sort().join() !== pullKeys().sort().join()) applyToAuto("Formatos atualizados: o automático religa com eles.");
+  }
   async function startAuto(silent, focus) {
     if (!NATIVE) { toast("O modo automático funciona no app do Android."); return; }
     if (!hasKey()) { toast("Entre na MediocreScan primeiro (Ajustes)."); $("token-card").hidden = false; return; }
@@ -1637,9 +1732,7 @@
     if (!silent) await askBattery();
     $("log").innerHTML = ""; state.auto.since = Date.now(); save();
     autoInfo = { idle: false, scanning: false, queue: autoInfo.queue, updates: 0, works: 0, added: 0, since: state.auto.since, pick: null, wheel: null, focus: focus || null };
-    const a = state.auto;
-    const ok = await startNative({ type: "auto", review: a.review !== false, discover: a.discover, requests: a.requests, wifiOnly: a.wifiOnly, chargingOnly: a.chargingOnly, firstPass: a.firstPass,
-      works: a.works, perWork: a.perWork, pull: a.pull !== false ? ["hentai", "shoujo", "yaoi"] : [], focus: focus || null });
+    const ok = await startNative(Object.assign(autoJob(), { focus: focus || null }));
     if (!ok) { state.auto.on = false; save(); toast("O Android não deixou ligar o automático. Tente de novo."); }
     else { setStatus("Ligando…"); if (!silent) toast("Automático ligado. Pode minimizar o app."); }
     renderAuto();
@@ -1701,7 +1794,7 @@
       const e = $("panel-queue-empty"); e.textContent = "Fila vazia. Escolha obras em Explorar ou deixe o automático achar as novas."; e.hidden = items.length > 0;
     } catch (err) {
       const e = $("panel-queue-empty"); e.textContent = err.message; e.hidden = false;
-    } finally { panelLoading = false; renderAuto(); }
+    } finally { panelLoading = false; renderAuto(); if (!$("view-panel").hidden) renderSentToday(); }
   }
   /** Tipo de cada linha do histórico, para a cor da marca na Atividade. */
   function activityKind(text) {
@@ -1711,9 +1804,7 @@
     return "";
   }
   function renderActivity() {
-    let lines = [];
-    try { lines = JSON.parse(localStorage.getItem(LOG_KEY) || "[]"); } catch (_) { lines = []; }
-    const ol = $("panel-log"); ol.innerHTML = "";
+    const lines = logLines(), ol = $("panel-log"); ol.innerHTML = "";
     if (!lines.length) { ol.append(el("li", { className: "muted" }, el("span", { textContent: "Nada ainda. O que o app enviar aparece aqui." }))); return; }
     lines.slice(0, 7).forEach((l) => {
       const m = /^(\S+) (\S+) (.*)$/.exec(l), text = redact(m ? m[3] : l);
@@ -1734,7 +1825,6 @@
   /* ---------- histórico ---------- */
   const HIST_CHIPS = [["", "Tudo"], ["ok", "Enviados"], ["warn", "Avisos"], ["req", "Pedidos"]];
   let histFilter = "";
-  function logLines() { try { return JSON.parse(localStorage.getItem(LOG_KEY) || "[]") || []; } catch (_) { return []; } }
   function openHistory() {
     current = { tab: "historico" }; pickGroup = null;
     setView("history", "Histórico", true); navCurrent("");
@@ -1779,7 +1869,7 @@
   };
   $("hist-clear").onclick = () => {
     if (!confirm("Apagar o histórico guardado neste celular? Os envios e o site não mudam.")) return;
-    try { localStorage.removeItem(LOG_KEY); } catch (_) { /* ok */ }
+    logMemo = []; logDirty = true; flushNow();
     renderHistory(); renderActivity(); toast("Histórico apagado.");
   };
 
@@ -1791,7 +1881,22 @@
     state.token = v; save(); $("token-card").hidden = hasKey(); $("token-inline").value = ""; toast("Chave salva."); route();
   };
   $("open-settings").onclick = () => go("#/ajustes");
+  /** Formatos que o automático puxa: toque liga ou desliga; ele religa sozinho com a escolha. */
+  function renderFormats() {
+    const box = $("fmt-set"); box.innerHTML = "";
+    PULL_FORMATS.forEach(([k, label]) => {
+      const on = state.auto.formats.includes(k), b = el("button", { type: "button", textContent: label });
+      b.setAttribute("aria-pressed", String(on));
+      b.onclick = () => {
+        const next = on ? state.auto.formats.filter((x) => x !== k) : state.auto.formats.concat(k);
+        if (!next.length) { toast("Deixe pelo menos um formato marcado."); return; }
+        state.auto.formats = next; save(); renderFormats(); applyToAuto(`${label} ${on ? "desligado" : "ligado"}: o automático religa com a mudança.`);
+      };
+      box.append(b);
+    });
+  }
   function openSettings() {
+    renderFormats();
     current = { tab: "ajustes" }; pickGroup = null;
     setView("settings", "Ajustes", true); navCurrent("");
     $("token").value = state.token; $("token2").value = state.token2 || ""; $("site-url-2").value = state.site;
@@ -1991,7 +2096,7 @@
   async function checkResume(nat) {
     if (busy()) return;
     // Automático: o Android fechou o app com ele ligado (ou o app foi atualizado): religa sem perguntar.
-    if (nat && nat.job && !nat.running && nat.job.type === "auto") { log("O Android fechou o app com o automático ligado. Religando…"); state.auto.on = true; save(); startNative(nat.job); return; }
+    if (nat && nat.job && !nat.running && nat.job.type === "auto") { log("O Android fechou o app com o automático ligado. Religando…"); state.auto.on = true; save(); startNative(Object.assign({}, nat.job, autoJob())); return; }
     if (NATIVE && state.auto.on && !(nat && nat.job)) { log("Automático religado ao abrir o app."); startAuto(true); return; }
     // Motor nativo: o trabalho guardado no celular continua exatamente de onde parou.
     if (nat && nat.job && !nat.running) {
@@ -2026,7 +2131,7 @@
     if (!location.hash || location.hash === "#/inicio") location.hash = "#/painel"; else route();
     checkQueueDot();
     // Abrir o app com o automático rodando também pede a revisão das obras do site (se a última foi há mais de 1 h).
-    if (NATIVE) syncNative().then((r) => { if (!nativeRunning) checkResume(r); else askReview(false); }); else checkResume();
+    if (NATIVE) syncNative().then((r) => { if (!nativeRunning) checkResume(r); else { askReview(false); checkAutoFormats(r && r.job); } }); else checkResume();
   }
   if (state.session) enterMain(); else show("login");
   // Renova a sessão antes de vencer (durante um envio nativo quem renova é o serviço).
