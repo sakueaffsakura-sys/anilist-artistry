@@ -2185,7 +2185,7 @@
   };
   $("logout").onclick = () => {
     if (busy()) { toast("Pare o envio antes de sair."); return; }
-    state.session = null; save(); $("password").value = ""; $("code").value = ""; show("login");
+    state.session = null; save(); $("code").value = ""; show("login");
   };
 
   /** Um pedido de "plan" serve o painel, o aviso da fila e o contador de pedidos ao mesmo tempo. */
