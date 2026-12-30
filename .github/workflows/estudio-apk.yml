@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p /tmp/t/p
           for f in test/*.java android-src/EnvioEngine.java android-src/Json.java; do sed 's/__PKG__/p/' "$f" > "/tmp/t/p/$(basename "$f")"; done
-          javac -encoding UTF-8 -d /tmp/t/o /tmp/t/p/*.java && java -cp /tmp/t/o p.LoginTest && java -cp /tmp/t/o p.FormatosTest
+          javac -encoding UTF-8 -d /tmp/t/o /tmp/t/p/*.java && java -cp /tmp/t/o p.LoginTest && java -cp /tmp/t/o p.FormatosTest && java -cp /tmp/t/o p.RevisaoTest
       - name: Instalar o Capacitor
         run: npm install --no-audit --no-fund
       - name: Copiar o Capacitor para o app

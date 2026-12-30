@@ -85,10 +85,16 @@ export async function enqueueWorks(admin: Admin, items: { obraId: number; title?
   const retry = ids.filter((id) => again(known.get(id)));
   if (retry.length) await admin.from("mediocre_queue").delete().in("obra_id", retry).in("status", ["error", "done"]);
   const fresh = items.filter((i) => !known.has(i.obraId) || again(known.get(i.obraId)));
+  if (!fresh.length) return { added: 0 };
+  // One insert for the whole page; the staggered created_at keeps the order the admin chose.
+  const base = Date.now();
+  const row = (i: { obraId: number; title?: string | null }) => ({ obra_id: i.obraId, title: i.title?.slice(0, 300) ?? null, created_by: createdBy });
+  const bulk = await admin.from("mediocre_queue").insert(fresh.map((i, n) => ({ ...row(i), created_at: new Date(base + n).toISOString() })));
+  if (!bulk.error) return { added: fresh.length };
+  // Someone queued one of them meanwhile: insert one by one so the others still get in.
   let added = 0;
-  // Sequential inserts keep created_at in the order the admin chose.
   for (const i of fresh) {
-    const { error } = await admin.from("mediocre_queue").insert({ obra_id: i.obraId, title: i.title?.slice(0, 300) ?? null, created_by: createdBy });
+    const { error } = await admin.from("mediocre_queue").insert(row(i));
     if (!error) added++;
   }
   return { added };

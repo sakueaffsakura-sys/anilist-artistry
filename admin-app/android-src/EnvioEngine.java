@@ -104,7 +104,10 @@ final class EnvioEngine {
     /** Com o automático ligado direto, revisa tudo de novo a cada 12 h. */
     static final long REVIEW_EVERY_MS = 12 * 3600_000L;
     /** Revisão cortada no meio (app fechado, celular desligado) continua de onde parou se começou há menos disso. */
-    static final long REVIEW_RESUME_MS = 12 * 3600_000L;
+    static final long REVIEW_RESUME_MS = 7 * 24 * 3600_000L;
+    /** Páginas de lista (30 obras cada) e obras abertas uma por uma em cada volta: cabem na pausa entre os lotes. */
+    static final int REVIEW_PAGES_PER_ROUND = 2;
+    static final int REVIEW_OPEN_PER_ROUND = 2;
     /** Espera antes de tentar de novo quando o site não devolve a lista de obras. */
     static final long REVIEW_RETRY_MS = 10 * 60_000L;
     /** Páginas da lista de obras do site (30 por página) lidas no máximo. */
@@ -427,13 +430,15 @@ final class EnvioEngine {
     static final class Review {
         long startedAt, finishedAt, added;
         int total, checked, news, failed, queued;
+        /** Pedida no botão: confere todas uma por uma, mesmo as que as listas mostram em dia (acha buracos no meio). */
+        boolean all;
         final List<WorkRef> left = new ArrayList<>();
 
         Map<String, Object> toMap() {
             List<Object> l = new ArrayList<>();
             for (WorkRef w : left) l.add(Json.map("id", w.id, "title", w.title));
             return Json.map("startedAt", startedAt, "finishedAt", finishedAt, "total", total, "checked", checked,
-                "news", news, "failed", failed, "queued", queued, "added", added, "left", l);
+                "news", news, "failed", failed, "queued", queued, "added", added, "all", all, "left", l);
         }
 
         static Review from(Map<String, Object> m) {
@@ -442,6 +447,7 @@ final class EnvioEngine {
             r.startedAt = count(m, "startedAt");
             r.finishedAt = count(m, "finishedAt");
             r.added = count(m, "added");
+            r.all = Json.truthy(m.get("all"));
             r.total = (int) count(m, "total");
             r.checked = (int) count(m, "checked");
             r.news = (int) count(m, "news");
@@ -518,7 +524,7 @@ final class EnvioEngine {
 
     /** Uma página de um formato: obras na página, quantas já estavam no site/fila e quantas entraram na fila. */
     private static final class PullPage {
-        int works, known, queued;
+        int works, known, queued, news;
         long first, total = -1;
         /** Formato que mais aparece na página (null: a lista não diz; "": misturado). */
         String format;
@@ -760,6 +766,9 @@ final class EnvioEngine {
      * Antes de cada lote. Ritmo segura: 1 min 12 s do começo do lote anterior. Ciclo: espera entre lotes
      * (33 s) contada do fim do lote anterior e, completados os lotes do ciclo (3 = 15 capítulos), a pausa (2 min).
      */
+    /** Capítulos do último lote (0 = não sabe, app reaberto). */
+    private int lastCount;
+
     private void pairWait() {
         inBatch = false;
         long mark = Math.max(lastPair, lastLockEnd);
@@ -772,6 +781,8 @@ final class EnvioEngine {
         boolean cycleEnd = cycleDone >= cfg.cycleBatches;
         if (mark >= 0) {
             long need = cycleEnd ? cfg.cyclePauseMs : cfg.cycleGapMs;
+            // Lote pela metade descansa pela metade: o ritmo médio de pedidos fica igual, sem pausa cheia por 1 capítulo.
+            if (lastCount > 0 && mark == lastPair) need = Math.max(Math.min(need, 20_000L), need * Math.min(lastCount, batchSize()) / batchSize());
             long ms = Math.max(0, need - (clock.now() - mark));
             if (ms > 0) {
                 emit("waiting", "ms", ms, "cycle", cycleEnd, "next", batchSize(), "batches", cfg.cycleBatches);
@@ -1423,6 +1434,7 @@ final class EnvioEngine {
      * passa as páginas (CDN) para a outra thread, seguindo para o próximo sem esperar; no fim, junta tudo na ordem.
      */
     private List<Fetched> fetchGroup(List<Long> group, Entries entries, long posBase, long total) throws Soft {
+        lastCount = group.size();
         List<Fetched> out = new ArrayList<>();
         for (int k = 0; k < group.size(); k++) {
             long capId = group.get(k);
@@ -1930,7 +1942,7 @@ final class EnvioEngine {
             if (theirs >= 0 && ours != null && ours >= 0) {
                 // Dá para comparar: só confere a obra se a MediocreScan tem capítulo depois do último do site.
                 newer = theirs > ours;
-                if (!newer) upToDate++;
+                if (!newer) { upToDate++; listOk.put(id, clock.now()); }
             } else {
                 // Sem números: primeira vez nesta sessão confere; depois, só se a lista mudou.
                 newer = before == null || (!sig.isEmpty() && !sig.equals(before));
@@ -2206,7 +2218,7 @@ final class EnvioEngine {
     }
 
     /** Lê uma página de um formato e põe na fila as obras que não estão no site nem na fila. */
-    private PullPage pullPage(long fmt, long offset, List<String> keys) throws Soft {
+    private PullPage pullPage(long fmt, long offset, List<String> keys, Map<Long, String> updates) throws Soft {
         PullPage r = new PullPage();
         Object raw = mediocre(true, "/obras/atualizadas-recentes?formato=" + fmt + (offset > 0 ? "&offset=" + offset : ""));
         List<Map<String, Object>> works = listOf(raw);
@@ -2214,12 +2226,15 @@ final class EnvioEngine {
         r.total = listTotal(raw);
         r.first = firstId(works);
         r.format = works.isEmpty() ? null : pageFormat(works);
+        Map<Long, Double> last = new HashMap<>();
         // Número de formato errado (a MediocreScan mudou os números): não põe nada na fila.
         if (r.format != null && !userFormats.contains(fmt) && !wantedFormat(r.format, keys)) return r;
         Map<Long, String> names = new LinkedHashMap<>();
         for (Map<String, Object> o : works) {
             Long id = workIdOf(o);
-            if (id != null) names.putIfAbsent(id, workNameOf(o));
+            if (id == null || names.containsKey(id)) continue;
+            names.put(id, workNameOf(o));
+            last.put(id, listLatest(o));
         }
         r.works = names.size();
         if (names.isEmpty()) return r;
@@ -2230,6 +2245,17 @@ final class EnvioEngine {
             known.addAll(longs(c.get("imported")));
             known.addAll(longs(c.get("queued")));
             known.addAll(longs(c.get("failed")));
+            // A mesma página já diz quem ganhou capítulo: 30 obras do site conferidas com um pedido só.
+            Set<Long> inLine = new HashSet<>(longs(c.get("queued")));
+            Map<String, Object> latest = Json.obj(c.get("latest"));
+            if (latest != null) for (Map.Entry<String, Object> e : latest.entrySet()) {
+                long id;
+                try { id = Long.parseLong(e.getKey()); } catch (NumberFormatException x) { continue; }
+                double ours = number(e.getValue()), theirs = last.containsKey(id) ? last.get(id) : -1;
+                if (ours < 0 || theirs < 0 || inLine.contains(id)) continue;
+                if (theirs > ours) { if (updates.put(id, names.get(id)) == null) r.news++; }
+                else listOk.put(id, clock.now());
+            }
         }
         List<Map<String, Object>> items = new ArrayList<>();
         for (Long id : ids) {
@@ -2248,7 +2274,7 @@ final class EnvioEngine {
      * algumas páginas da varredura em andamento (que continua de onde parou depois de fechar o app) e, entre uma
      * varredura e outra, a 1ª página de cada formato a cada 30 min (`full`) para pegar as obras novas.
      */
-    private void pullStep(AutoOptions opts, boolean full) throws Soft {
+    private void pullStep(AutoOptions opts, boolean full, Map<Long, String> updates, int pages) throws Soft {
         if (opts.pull.isEmpty()) return;
         inBatch = false;
         Pull p = pullState();
@@ -2289,10 +2315,10 @@ final class EnvioEngine {
             emit("pull-start", "label", label);
         }
         if (sweeping) {
-            for (int budget = PULL_PAGES_PER_SCAN; budget > 0 && p.idx < p.fmts.size(); budget--) {
+            for (int budget = pages; budget > 0 && p.idx < p.fmts.size(); budget--) {
                 checkStop();
                 long fmt = p.fmts.get(p.idx);
-                PullPage r = pullPage(fmt, p.offset, opts.pull);
+                PullPage r = pullPage(fmt, p.offset, opts.pull, updates);
                 if (r.works > 0 && r.format != null && !userFormats.contains(fmt) && !wantedFormat(r.format, opts.pull)) {
                     // O número não é mais desse formato: esquece e descobre de novo na próxima olhada.
                     log("O formato " + fmt + " da MediocreScan agora traz " + (r.format.isEmpty() ? "obras misturadas" : r.format) + "; procurando os números de novo.");
@@ -2331,7 +2357,7 @@ final class EnvioEngine {
         }
         if (!full) return;
         long q = 0;
-        for (Long fmt : targets) q += pullPage(fmt, 0, opts.pull).queued;
+        for (Long fmt : targets) q += pullPage(fmt, 0, opts.pull, updates).queued;
         if (q > 0) {
             p.queued += q;
             savePull();
@@ -2493,6 +2519,9 @@ final class EnvioEngine {
         for (Map<String, Object> m : rows) {
             long id = Json.whole(m.get("source_mediocre_id"));
             if (queued.contains(id)) { rv.queued++; continue; }
+            // Formato desligado nos Ajustes (ex.: Novel): não gasta pedido para depois deixar de fora.
+            String kind = Json.str(m.get("kind"));
+            if (kind != null && !onlyFormats().isEmpty() && !wantedFormat(kind, onlyFormats())) continue;
             rv.left.add(new WorkRef(id, Json.str(m.get("title"))));
         }
         rv.total = rv.left.size();
@@ -2525,50 +2554,107 @@ final class EnvioEngine {
         }
         reviewWanted = false;
         reviewForce = false;
+        rv.all = force;
+        if (!force) freshSweep(opts);
         review = rv;
         saveReview(rv);
         if (rv.left.isEmpty()) log("Revisão das obras do site: nenhuma obra para conferir agora" + (rv.queued > 0 ? " (as " + rv.queued + " do site estão na fila)" : "") + ".");
         else log("Revisão das obras do site: " + rv.total + " obra(s) para conferir" + (rv.queued > 0 ? " (" + rv.queued + " já estão na fila e vão depois)" : "")
-            + ". Primeiro as que ainda saem, as mais lidas antes. Depois vem a fila.");
+            + ". Ela anda junto com a fila: as que as listas da MediocreScan mostram em dia nem precisam de pedido.");
         emit("review-start", "total", rv.total, "done", 0, "news", 0, "added", 0, "queued", rv.queued, "resumed", false);
         if (rv.left.isEmpty()) finishReview();
     }
 
     /**
-     * Um passo da revisão: a próxima obra do site. As que a lista da MediocreScan já mostrou com capítulo novo passam
-     * na frente. Erro numa obra não para a revisão (anota e segue); sem internet a obra fica para a próxima tentativa.
+     * Um passo da revisão, que anda junto com a fila (29/12: antes ela segurava a fila até conferir todas, umas 15 h
+     * com 927 obras). As obras que as listas da MediocreScan já mostraram em dia saem sem pedido nenhum; das outras,
+     * confere uma por volta e, se falta capítulo, ela entra no rodízio. Devolve true se fez algum pedido.
      */
-    private Outcome reviewStep(Map<Long, long[]> fails, Map<Long, String> updates) {
+    private boolean reviewOpen(AutoOptions opts, Map<Long, long[]> fails, Map<Long, String> updates) {
         Review rv = review;
-        WorkRef w = null;
-        String source = "revisao";
-        for (Iterator<Map.Entry<Long, String>> it = updates.entrySet().iterator(); it.hasNext() && w == null;) {
-            Map.Entry<Long, String> u = it.next();
-            WorkRef in = rv.find(u.getKey());
-            if (in != null) { it.remove(); w = in; source = "atualizada"; }
+        int before = rv.checked;
+        boolean asked = false;
+        // Primeiro as páginas dos formatos (30 obras por pedido); só o que elas não resolvem é aberto uma por uma.
+        if (!rv.all && sweepPending(opts)) {
+            try {
+                pullStep(opts, false, updates, REVIEW_PAGES_PER_ROUND);
+                asked = true;
+                pageError = null;
+            } catch (Soft e) {
+                // Lista fora do ar: segue obra por obra (e avisa uma vez só).
+                if (!String.valueOf(e.getMessage()).equals(pageError)) log("Listas da revisão: " + e.getMessage() + " Seguindo obra por obra.");
+                pageError = String.valueOf(e.getMessage());
+            }
         }
-        if (w == null) w = rv.left.get(0);
-        emit("auto-pick", "id", w.id, "source", source, "priority", 0, "limit", 0, "review", rv.checked + 1, "reviewTotal", rv.total);
-        Outcome out = null;
-        try {
-            out = sendWork(w.id, w.title, rv.left.size(), 0);
-            rv.added += out.added;
-            if (out.added > 0) rv.news++;
-            fails.remove(w.id);
-        } catch (Soft e) {
-            rv.failed++;
-            long[] f = fails.get(w.id);
-            fails.put(w.id, new long[] { (f == null ? 0 : f[0]) + 1, clock.now() });
-            log((w.title != null && !w.title.isEmpty() ? w.title : "Obra " + w.id) + ": " + e.getMessage() + " A revisão segue para a próxima.");
+        Set<Long> busy = new HashSet<>();
+        for (Slot sl : wheel) busy.add(sl.id);
+        if (focus != null) busy.add(focus.id);
+        for (Iterator<WorkRef> it = rv.left.iterator(); it.hasNext();) {
+            WorkRef w = it.next();
+            Long ok = listOk.get(w.id);
+            boolean fine = !rv.all && ok != null && clock.now() - ok < LIST_OK_MS;
+            boolean newer = updates.containsKey(w.id);
+            if (!fine && !newer && !busy.contains(w.id)) continue;
+            if (newer) rv.news++;
+            it.remove();
+            rv.checked++;
         }
-        rv.remove(w.id);
-        rv.checked++;
-        saveReview(rv);
-        emit("review-progress", "done", rv.checked, "total", rv.total, "news", rv.news, "added", rv.added, "failed", rv.failed,
-            "id", w.id, "name", w.title, "workAdded", out == null ? 0 : out.added);
+        for (int n = asked ? REVIEW_OPEN_PER_ROUND : 0; n < REVIEW_OPEN_PER_ROUND; n++) {
+            // Rodízio cheio: espera uma vaga para não abrir obras demais de uma vez.
+            if (rv.left.isEmpty() || wheel.size() >= opts.works + WHEEL_OPEN_PER_ROUND) break;
+            WorkRef w = rv.left.get(0);
+            asked = true;
+            emit("auto-pick", "id", w.id, "source", "revisao", "priority", 0, "limit", 0, "review", rv.checked + 1, "reviewTotal", rv.total, "wheel", true);
+            try {
+                Slot sl = openSlot(w.id, w.title, 0, "revisao", 0, false);
+                fails.remove(w.id);
+                if (sl != null && sl.pending.isEmpty()) { closeSlot(sl, "em dia"); listOk.put(w.id, clock.now()); }
+                else if (sl != null) {
+                    rv.news++;
+                    rv.added += sl.total;
+                    wheel.add(sl);
+                    emitWheel(opts.works);
+                }
+            } catch (Soft e) {
+                rv.failed++;
+                long[] f = fails.get(w.id);
+                fails.put(w.id, new long[] { (f == null ? 0 : f[0]) + 1, clock.now() });
+                log((w.title != null && !w.title.isEmpty() ? w.title : "Obra " + w.id) + ": " + e.getMessage() + " A revisão segue para a próxima.");
+            }
+            rv.remove(w.id);
+            rv.checked++;
+        }
+        if (rv.checked != before) {
+            saveReview(rv);
+            emit("review-progress", "done", rv.checked, "total", rv.total, "news", rv.news, "added", rv.added, "failed", rv.failed);
+        }
         if (rv.left.isEmpty()) finishReview();
-        return out;
+        return asked;
     }
+
+    private String pageError;
+
+    /** Varredura dos formatos em andamento, ou pedida pela revisão e ainda não começada. */
+    private boolean sweepPending(AutoOptions opts) {
+        if (opts.pull.isEmpty()) return false;
+        Pull p = pullState();
+        if (p.finishedAt > 0) return false;
+        if (p.startedAt == 0) return !pullTargets(opts.pull).isEmpty();
+        return p.idx < p.fmts.size() && String.join(",", opts.pull).equals(p.key);
+    }
+
+    /** Revisão nova = varredura nova dos formatos: é ela que mostra quem ganhou capítulo desde a última (pode ter horas). */
+    private void freshSweep(AutoOptions opts) {
+        Pull p = pullState();
+        if (opts.pull.isEmpty() || p.finishedAt == 0 || clock.now() - p.finishedAt < REVIEW_SKIP_MS) return;
+        p.startedAt = 0;
+        p.finishedAt = 0;
+        savePull();
+    }
+
+    /** Obras do site que uma lista da MediocreScan mostrou em dia (id → quando). */
+    private final Map<Long, Long> listOk = new HashMap<>();
+    private static final long LIST_OK_MS = 24 * 3600_000L;
 
     private void finishReview() {
         Review rv = review;
@@ -2579,8 +2665,8 @@ final class EnvioEngine {
         review = null;
         saveReview(rv);
         if (rv.checked > 0) log("Revisão concluída: " + rv.checked + " obra(s) do site conferida(s), "
-            + (rv.news == 0 ? "nenhuma com capítulo novo" : rv.news + " com capítulos novos (+" + rv.added + " capítulos)")
-            + (rv.failed > 0 ? ", " + rv.failed + " com erro" : "") + ". Agora a fila; a próxima revisão vem em 12 h.");
+            + (rv.news == 0 ? "nenhuma com capítulo novo" : rv.news + " com capítulos novos")
+            + (rv.failed > 0 ? ", " + rv.failed + " com erro" : "") + ". A próxima vem em 12 h.");
         emit("review-done", "checked", rv.checked, "total", rv.total, "news", rv.news, "added", rv.added, "failed", rv.failed,
             "ms", rv.finishedAt - rv.startedAt, "nextMs", REVIEW_EVERY_MS);
     }
@@ -2923,6 +3009,7 @@ final class EnvioEngine {
         }
         if (opts.review && saved != null && saved.finishedAt == 0 && !saved.left.isEmpty() && clock.now() - saved.startedAt < REVIEW_RESUME_MS) {
             review = saved;
+            if (!saved.all) freshSweep(opts);
             log("Continuando a revisão das obras do site: " + saved.checked + " de " + saved.total + " já conferidas.");
             emit("review-start", "total", saved.total, "done", saved.checked, "news", saved.news, "added", saved.added, "queued", saved.queued, "resumed", true);
         } else if (opts.review) {
@@ -2957,16 +3044,11 @@ final class EnvioEngine {
                     }
                     try { scanLists(full && opts.discover, seen, updates); } catch (Soft e) { log("Listas da MediocreScan: " + e.getMessage()); }
                     // Formatos puxados inteiros (Shoujo e Shoujo 2): algumas páginas por olhada, até acabar.
-                    try { pullStep(opts, full); } catch (Soft e) { log("Obras " + pullLabel(opts.pull) + ": " + e.getMessage()); }
+                    try { pullStep(opts, full, updates, PULL_PAGES_PER_SCAN); } catch (Soft e) { log("Obras " + pullLabel(opts.pull) + ": " + e.getMessage()); }
                 }
-                // Revisão das obras do site: vem antes da fila (ao ligar, ao abrir o app e a cada 12 h).
+                // Revisão das obras do site (ao ligar, ao abrir o app e a cada 12 h): uma obra por volta, sem parar a fila.
                 maybeStartReview(opts);
-                if (review != null) {
-                    Outcome o = reviewStep(fails, updates);
-                    // "Obras" do automático = obras que receberam capítulos (conferida em dia não conta).
-                    if (o != null && o.added > 0) { totalAdded += o.added; done++; }
-                    continue;
-                }
+                boolean reviewed = review != null && reviewOpen(opts, fails, updates);
                 Map<String, Object> plan;
                 try {
                     plan = site(Json.map("action", "plan", "syncLimit", Math.min(30, AUTO_ROUND_ROBIN + fails.size())));
@@ -3006,6 +3088,7 @@ final class EnvioEngine {
                     }
                     // Abriu obras, mas todas estavam em dia: tenta as próximas.
                     if (opened > 0) continue;
+                    if (reviewed) continue;
                     // Nada para o rodízio: só a conferência de rotina (ou espera).
                     open.clear();
                     updates.clear();
@@ -3069,6 +3152,7 @@ final class EnvioEngine {
                     }
                 }
                 emit("auto-plan", "queue", Math.max(open.size(), count(plan, "queueTotal")), "requests", count(plan, "requestsWaiting"), "updates", updates.size(), "works", done, "added", totalAdded);
+                if (next == null && reviewed) continue;
                 if (next == null) {
                     idle(nextScan - clock.now(), done, totalAdded);
                     continue;

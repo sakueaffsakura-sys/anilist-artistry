@@ -103,7 +103,7 @@ final class EnvioStore {
      * "obra pronta" antigos sumiam antes de a tela ler e "Hoje" e "Enviadas hoje" ficavam em 0. Agora o próprio
      * serviço soma por dia e guarda a lista das obras enviadas, e a tela mostra isso.
      */
-    private static final int KEEP_DAYS = 14, KEEP_SENT = 300;
+    private static final int KEEP_DAYS = 14, KEEP_SENT = 300, KEEP_HOURS = 25;
 
     private static String dayKey(long at) {
         java.util.Calendar c = java.util.Calendar.getInstance();
@@ -148,6 +148,18 @@ final class EnvioStore {
         if (same != null) sent.remove(same);
         sent.add(0, r);
         while (sent.size() > KEEP_SENT) sent.remove(sent.size() - 1);
+        // Capítulos por hora (últimas 24 h), para a tela mostrar o ritmo de verdade e quando ele caiu.
+        Map<String, Object> hours = Json.obj(st.get("hours"));
+        hours = hours == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<>(hours);
+        long hour = at / 3600_000L;
+        Object h = hours.get(String.valueOf(hour));
+        hours.put(String.valueOf(hour), (h instanceof Number ? ((Number) h).longValue() : 0) + added);
+        for (java.util.Iterator<String> it = hours.keySet().iterator(); it.hasNext();) {
+            long k0;
+            try { k0 = Long.parseLong(it.next()); } catch (NumberFormatException x) { k0 = 0; }
+            if (k0 <= hour - KEEP_HOURS || k0 > hour) it.remove();
+        }
+        st.put("hours", hours);
         st.put("days", days);
         st.put("sent", sent);
         prefs.edit().putString("stats", Json.stringify(st)).apply();

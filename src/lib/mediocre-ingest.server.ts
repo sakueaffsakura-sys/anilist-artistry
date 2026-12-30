@@ -348,7 +348,17 @@ export async function runIngest(admin: Admin, body: IngestBody, createdBy: strin
     await keepReserved(admin, body.obraId);
     // Obra pedida por leitores entra como rascunho e é publicada com os primeiros capítulos (o aviso não chega com a obra vazia).
     const requested = await hasLinkedRequests(admin, body.obraId);
-    const r = await importMediocreWork(admin, body.obraId, { createdBy, chapterLimit: 0, draft: !body.publish || requested, get: suppliedGetter({ [`/obras/${body.obraId}`]: body.work }, null) });
+    let r: Awaited<ReturnType<typeof importMediocreWork>>;
+    try {
+      r = await importMediocreWork(admin, body.obraId, { createdBy, chapterLimit: 0, draft: !body.publish || requested, get: suppliedGetter({ [`/obras/${body.obraId}`]: body.work }, null) });
+    } catch (e) {
+      // The title belongs to another work of the site: retrying never helps, so it leaves the front of the line.
+      const msg = e instanceof Error ? e.message : "";
+      if (msg.includes("com outro vínculo")) {
+        await admin.from("mediocre_queue").update({ status: "error", last_error: msg.slice(0, 500), updated_at: new Date().toISOString() }).eq("obra_id", body.obraId).in("status", ["running", "waiting"]);
+      }
+      throw e;
+    }
     return { slug: r.slug, created: r.created, pendingCapIds: r.pendingCapIds, remaining: r.remaining, added: 0, skipped: 0 };
   }
   const { data: s } = await admin.from("series").select("id, slug, kind").eq("source_mediocre_id", body.obraId).maybeSingle();
