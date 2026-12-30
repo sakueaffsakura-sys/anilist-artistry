@@ -11,8 +11,8 @@ public class RevisaoTest {
 
     /** Site com as obras 1..60 (10 capítulos cada) e a obra 900 na fila com 40 capítulos. Na fonte, a 45 tem 12. */
     static class World implements EnvioEngine.Http, EnvioEngine.Host {
-        EnvioEngine engine; Map<String, Object> pull, review; boolean listsDown = false; long start = now, limitMs = 3 * 3600_000L, reviewEnd = 0;
-        int opens = 0, pages = 0; List<Long> openedIds = new ArrayList<>(); Map<Long, Set<Long>> sent = new HashMap<>(); Map<Long, Long> firstSent = new HashMap<>(); List<String> logs = new ArrayList<>();
+        EnvioEngine engine; Map<String, Object> pull, review; boolean listsDown = false, oldSite = false, clash = false; long start = now, limitMs = 3 * 3600_000L, reviewEnd = 0;
+        int opens = 0, pages = 0, refused = 0; List<Long> openedIds = new ArrayList<>(); Map<Long, Set<Long>> sent = new HashMap<>(); Map<Long, Long> firstSent = new HashMap<>(); List<String> logs = new ArrayList<>();
         long caps(long id) { return id == 900 ? 40 : id == 45 ? 12 : 10; }
         long have(long id) { return (id == 900 ? 0 : 10) + (sent.containsKey(id) ? sent.get(id).size() : 0); }
         public EnvioEngine.Response send(EnvioEngine.Request q) throws IOException {
@@ -25,12 +25,14 @@ public class RevisaoTest {
             Long id = Json.whole(b.get("obraId"));
             if ("site_list".equals(act)) {
                 List<Object> l = new ArrayList<>(); long p = Json.whole(b.get("page"));
-                for (long i = (p - 1) * 30 + 1; i <= Math.min(60, p * 30); i++) l.add(Json.map("source_mediocre_id", i, "title", "Obra " + i, "kind", "Shoujo", "status", "Em andamento", "views", 100 - i));
+                for (long i = (p - 1) * 30 + 1; i <= Math.min(60, p * 30); i++) l.add(Json.map("source_mediocre_id", i, "title", "Obra " + i, "kind", "Shoujo", "status", "Em andamento", "views", 100 - i, "chapter_count", have(i)));
                 r.body = Json.stringify(Json.map("items", l, "total", 60, "pageSize", 30));
             } else if ("check".equals(act)) {
                 List<Object> in = new ArrayList<>(), qd = new ArrayList<>(); Map<String, Object> latest = new LinkedHashMap<>();
                 for (Object o : Json.arr(b.get("ids"))) { long i = Json.whole(o); if (i <= 60) { in.add(i); latest.put("" + i, have(i)); } else qd.add(i); }
-                r.body = Json.stringify(Json.map("imported", in, "queued", qd, "failed", new ArrayList<Object>(), "latest", latest));
+                Map<String, Object> m = Json.map("imported", in, "queued", qd, "failed", new ArrayList<Object>());
+                if (!oldSite) m.put("latest", latest);
+                r.body = Json.stringify(m);
             } else if ("plan".equals(act)) {
                 boolean left = have(900) < 40;
                 List<Object> ids = new ArrayList<>(), items = new ArrayList<>();
@@ -40,6 +42,8 @@ public class RevisaoTest {
                 List<Object> pend = new ArrayList<>();
                 for (long c = have(id) + 1; c <= caps(id); c++) pend.add(id * 1000 + c);
                 r.body = Json.stringify(Json.map("slug", "o" + id, "created", false, "pendingCapIds", pend, "remaining", pend.size()));
+            } else if ("chapters".equals(act) && clash && id == 900) {
+                refused++; r.status = 400; r.body = "{\"error\":\"Envie primeiro os dados da obra.\"}";
             } else if ("chapters".equals(act)) {
                 List<Object> ch = Json.arr(b.get("chapters"));
                 if (!sent.containsKey(id)) { sent.put(id, new HashSet<Long>()); firstSent.put(id, now); }
@@ -102,6 +106,14 @@ public class RevisaoTest {
         System.out.println("     sem listas: " + d.opens + " obras abertas; revisão em " + (d.reviewEnd - d.start) / 60000 + " min; fila começou em " + (d.firstSent.containsKey(900L) ? (d.firstSent.get(900L) - d.start) / 60000 : -1) + " min");
         check(d.reviewEnd > 0 && d.sent.containsKey(45L), "lista fora do ar: confere obra por obra e acha a nova");
         check(d.firstSent.containsKey(900L) && d.firstSent.get(900L) < d.reviewEnd, "a fila não espera a revisão acabar");
+        World o = new World(); o.oldSite = true; o.limitMs = 11 * 3600_000L; o.run();
+        System.out.println("     site antigo: " + o.pages + " páginas, " + o.opens + " obras abertas; revisão em " + (o.reviewEnd - o.start) / 60000 + " min");
+        check(o.reviewEnd > 0 && o.sent.containsKey(45L) && o.sent.get(45L).size() == 2 && o.opens < 15, "site sem o último capítulo: compara pelo total e não abre todas");
+        World r2 = new World(); r2.oldSite = true; r2.review = Json.map("startedAt", now - 1000, "total", 60, "checked", 40, "left", new ArrayList<Object>(Arrays.asList((Object) Json.map("id", 45, "title", "Obra 45"), Json.map("id", 50, "title", "Obra 50"))));
+        r2.run();
+        check(r2.reviewEnd > 0 && r2.sent.containsKey(45L) && r2.sent.get(45L).size() == 2, "revisão guardada continua e termina");
+        World c = new World(); c.clash = true; c.run();
+        check(c.refused == 1 && c.logs.stream().anyMatch(l -> l.contains("já é de outra obra")), "título de outra obra: avisa e não insiste (" + c.refused + ")");
         if (fails > 0) for (String l : d.logs.subList(0, Math.min(25, d.logs.size()))) System.out.println("  · " + l);
         System.exit(fails == 0 ? 0 : 1);
     }
