@@ -371,34 +371,12 @@ public class EnvioService extends Service {
                 break;
             case "speed":
                 return;
+            // A revisão anda junto com a fila: a notificação continua mostrando o envio.
             case "review-scan":
-                workName = "Revisão das obras do site";
-                text = "Listando as obras que já estão no site…";
-                break;
             case "review-start":
-                reviewTotal = num(e, "total");
-                reviewDone = num(e, "done");
-                workName = "Revisão das obras do site";
-                done = reviewDone;
-                total = reviewTotal;
-                text = reviewTotal + " obra(s) para conferir" + (reviewDone > 0 ? " · " + reviewDone + " já conferidas" : "") + ". Depois vem a fila.";
-                break;
             case "review-progress":
-                reviewDone = num(e, "done");
-                reviewTotal = num(e, "total");
-                workName = "Revisão das obras do site";
-                done = reviewDone;
-                total = reviewTotal;
-                text = reviewDone + " de " + reviewTotal + " obras conferidas · " + num(e, "news") + " com capítulos novos (+" + num(e, "added") + ")";
-                break;
             case "review-done":
-                reviewDone = 0;
-                reviewTotal = 0;
-                workName = "Modo automático";
-                done = 0;
-                total = 0;
-                text = "Revisão concluída: " + num(e, "checked") + " obra(s), " + num(e, "news") + " com capítulos novos (+" + num(e, "added") + "). Agora a fila.";
-                break;
+                return;
             case "auto-idle":
                 workName = "Modo automático";
                 done = 0;

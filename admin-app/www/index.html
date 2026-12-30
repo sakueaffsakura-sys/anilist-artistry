@@ -121,9 +121,9 @@
         </div>
 
         <ol id="auto-cycle" class="cycle" aria-label="Ordem do automático">
-          <li data-step="revisao"><span>Revisão</span></li>
           <li data-step="fila"><span>Fila</span></li>
           <li data-step="atualizada"><span>Atualizadas</span></li>
+          <li data-step="revisao"><span>Revisão</span></li>
           <li data-step="espera"><span>Espera</span></li>
         </ol>
         <p id="auto-sub" class="auto-sub" hidden></p>
@@ -146,6 +146,14 @@
             <div id="week-bars" class="spark" role="img" aria-label="Capítulos enviados por dia"></div>
             <span class="stat-sub"><b id="n-week">0</b> em 7 dias</span>
           </div>
+        </div>
+        <div id="pace-card" class="stat pace" hidden>
+          <div class="pace-head">
+            <span class="stat-k">Ritmo</span>
+            <span class="pace-now"><strong id="pace-n">0</strong> capítulos na última hora</span>
+          </div>
+          <div id="pace-bars" class="pace-bars" role="img" aria-label="Capítulos enviados por hora"></div>
+          <div class="pace-foot"><span id="pace-from"></span><span id="pace-best"></span><span>agora</span></div>
         </div>
         <button type="button" class="stat" data-go="#/fila">
           <span class="stat-k">Na fila</span><strong id="n-queue">–</strong><span id="n-queue-sub" class="stat-sub">obras esperando</span>
@@ -337,7 +345,7 @@
       <section class="set-group">
         <h2 class="caption">Automático</h2>
         <ul class="switches">
-          <li><div><strong>Revisar as obras do site ao ligar</strong><span>Antes da fila, confere cada obra que já está no site e envia os capítulos novos. Também ao abrir o app (se a última foi há mais de 1 h) e sozinho a cada 12 h.</span></div>
+          <li><div><strong>Revisar as obras do site ao ligar</strong><span>Junto com a fila, confere as obras que já estão no site e envia os capítulos novos. Também ao abrir o app (se a última foi há mais de 1 h) e sozinho a cada 12 h.</span></div>
             <button type="button" role="switch" class="switch" data-auto="review" aria-checked="false" aria-label="Revisar as obras do site ao ligar"><span></span></button></li>
           <li id="sw-firstpass"><div><strong>Obras novas primeiro com 10 capítulos</strong><span>Cada obra nova entra no site logo com os primeiros capítulos. O resto vem depois que as outras novas tiverem os delas. Obras pedidas por leitores vão sempre inteiras.</span></div>
             <button type="button" role="switch" class="switch" data-auto="firstPass" aria-checked="false" aria-label="Obras novas primeiro com 10 capítulos"><span></span></button></li>

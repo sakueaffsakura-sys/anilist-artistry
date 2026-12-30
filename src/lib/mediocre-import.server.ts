@@ -14,13 +14,13 @@ export type MediocreGetter = typeof mediocreGet;
 export const IMPORT_CHAPTER_LIMIT = 20;
 
 /** Existing catalog work whose main or alternative title matches one of the given names. */
-async function findExistingByTitle(admin: Admin, names: string[]): Promise<{ id: string; slug: string; kind: string } | null> {
+async function findExistingByTitle(admin: Admin, names: string[]): Promise<{ id: string; slug: string; kind: string; title: string; source: number | null } | null> {
   const keys = new Set(names.map(titleKey).filter(Boolean));
   for (const n of names.slice(0, 5)) {
     const pattern = `%${n.replace(/[%_,()]/g, " ").trim().slice(0, 60)}%`;
-    const { data } = await admin.from("series").select("id, slug, kind, title, alt_titles").or(`title.ilike.${pattern},alt_titles.ilike.${pattern}`).limit(10);
+    const { data } = await admin.from("series").select("id, slug, kind, title, alt_titles, source_mediocre_id").or(`title.ilike.${pattern},alt_titles.ilike.${pattern}`).limit(10);
     const hit = (data ?? []).find((s) => [s.title, ...(s.alt_titles ?? "").split(",")].some((t) => keys.has(titleKey(t))));
-    if (hit) return { id: hit.id, slug: hit.slug, kind: hit.kind };
+    if (hit) return { id: hit.id, slug: hit.slug, kind: hit.kind, title: hit.title, source: hit.source_mediocre_id === null ? null : Number(hit.source_mediocre_id) };
   }
   return null;
 }
@@ -115,6 +115,8 @@ export async function importMediocreWork(admin: Admin, obraId: number, opts: { k
       const clash = insert.error.message.includes("título") || insert.error.code === "23505";
       const existingWork = clash ? await findExistingByTitle(admin, [name, ...alts]) : null;
       if (!existingWork) throw new Error(clash ? `"${name}" já existe no Better Mangá com outro vínculo.` : `Não foi possível criar "${name}": ${insert.error.message}`);
+      // Already fed by another MediocreScan entry: its chapters could never be matched to this ID, so say it instead of looping.
+      if (existingWork.source !== null && existingWork.source !== obraId) throw new Error(`"${name}" já existe no Better Mangá com outro vínculo: "${existingWork.title}" recebe os capítulos da obra ${existingWork.source}.`);
       await admin.from("series").update({ source_mediocre_id: obraId }).eq("id", existingWork.id).is("source_mediocre_id", null);
       series = existingWork;
     } else {

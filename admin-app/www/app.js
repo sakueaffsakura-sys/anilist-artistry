@@ -1279,12 +1279,11 @@
       case "review-scan":
         clearInterval(countdown); autoInfo.idle = false; autoInfo.scanning = false; autoInfo.hold = null;
         autoInfo.review = { done: 0, total: 0, news: 0, added: 0, queued: 0, listing: true };
-        setStatus("Listando as obras que já estão no site…"); renderAuto(); break;
+        renderAuto(); break;
       case "review-start":
         autoInfo.review = { done: Number(e.done) || 0, total: Number(e.total) || 0, news: Number(e.news) || 0, added: Number(e.added) || 0, queued: Number(e.queued) || 0 };
         autoInfo.idle = false; autoInfo.scanning = false; autoInfo.hold = null;
         if (!autoInfo.review.total) autoInfo.review = null;
-        else setStatus(e.resumed ? `Continuando a revisão: ${e.done} de ${e.total} obras já conferidas.` : `Revisando ${e.total} obra(s) do site em busca de capítulos novos.`);
         renderAuto(); break;
       case "review-progress":
         autoInfo.review = Object.assign(autoInfo.review || { queued: 0 }, { done: Number(e.done) || 0, total: Number(e.total) || 0, news: Number(e.news) || 0, added: Number(e.added) || 0, listing: false });
@@ -1419,7 +1418,7 @@
         queueLeft = typeof e.left === "number" ? e.left : Math.max(0, queueLeft - 1); marks.imported.add(e.id); marks.queued.delete(e.id); repaint();
         // No automático, obra conferida sem capítulo novo não conta em "Hoje" nem em "Enviadas hoje".
         sendingId = null; if (!quiet && typeof e.seq !== "number" && Number(e.added) > 0) { addToday(e.added, at); addRecord(e, at); }
-        if (autoRunning() && !$("view-panel").hidden && !autoInfo.review) renderPanelQueue();
+        if (autoRunning() && !$("view-panel").hidden) renderPanelQueue();
         const quietDone = (autoInfo.review && !Number(e.added) && !e.note && !e.skipped) || (e.wheel && !Number(e.added) && (e.note === "em dia" || !e.note));
         if (!quietDone) note2(`${e.name}: ${e.note && !Number(e.added) ? e.note : `+${e.added} capítulo(s)${e.skipped ? `, ${e.skipped} sem conteúdo` : ""}${e.later ? e.wheel ? `; faltam ${e.later}, na próxima vez dela` : `; faltam ${e.later}, que vêm depois das outras obras novas` : ""}`}.`);
         break;
@@ -1511,6 +1510,7 @@
     renderDays();
   }
   function renderDays() {
+    renderPace();
     const v = days(), t = v[dayKey()] || { caps: 0, works: 0 };
     $("n-today").textContent = t.caps.toLocaleString("pt-BR");
     $("n-today-sub").textContent = t.works ? `capítulos em ${t.works} obra${t.works === 1 ? "" : "s"}` : "capítulos enviados";
@@ -1521,6 +1521,32 @@
     const bars = $("week-bars"); bars.innerHTML = "";
     week.forEach((x, i) => bars.append(el("span", { className: i === 6 ? "now" : "", title: `${x.d.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit" })}: ${x.caps}` }, el("i", { style: `--h:${Math.max(x.caps ? 10 : 4, Math.round((x.caps / max) * 100))}%` }), el("em", { textContent: x.d.toLocaleDateString("pt-BR", { weekday: "narrow" }) }))));
     bars.setAttribute("aria-label", `Capítulos por dia nos últimos 7 dias: ${week.map((x) => x.caps).join(", ")}`);
+  }
+  /** Capítulos por hora nas últimas 24 h (contados pelo serviço), para ver o ritmo de verdade e quando ele caiu. */
+  function lastHours() {
+    const h = nativeStats && nativeStats.hours && typeof nativeStats.hours === "object" ? nativeStats.hours : null;
+    if (!h) return null;
+    const cur = Math.floor(Date.now() / 3600_000), out = [];
+    for (let i = 23; i >= 0; i--) out.push({ at: (cur - i) * 3600_000, n: Number(h[cur - i]) || 0 });
+    return out;
+  }
+  function lastHourSum(list) {
+    const part = (Date.now() % 3600_000) / 3600_000;
+    return Math.round(list[23].n + list[22].n * (1 - part));
+  }
+  function renderPace() {
+    const list = lastHours(), box = $("pace-card");
+    box.hidden = !list || !list.some((x) => x.n);
+    if (box.hidden) return;
+    const max = Math.max(...list.map((x) => x.n)), best = list.find((x) => x.n === max), h = (t) => `${new Date(t).getHours()}h`;
+    $("pace-n").textContent = lastHourSum(list).toLocaleString("pt-BR");
+    $("pace-from").textContent = h(list[0].at);
+    $("pace-best").textContent = `melhor: ${max.toLocaleString("pt-BR")} às ${h(best.at)}`;
+    const bars = $("pace-bars"), sig = list.map((x) => x.n).join();
+    if (bars.dataset.sig === sig) return;
+    bars.dataset.sig = sig;
+    bars.replaceChildren(...list.map((x, i) => el("i", { className: i === 23 ? "now" : x.n ? "" : "zero", title: `${h(x.at)}: ${x.n}`, style: `--h:${x.n ? Math.max(6, Math.round((x.n / max) * 100)) : 3}%` })));
+    bars.setAttribute("aria-label", `Capítulos por hora nas últimas 24 horas: ${sig.replace(/,/g, ", ")}`);
   }
   /* Obras enviadas (com capa e capítulos), para "Enviadas hoje" e o ritmo por hora. */
   const SENT_KEY = "bm-estudio-envios";
@@ -1545,6 +1571,8 @@
   }
   /** Capítulos por hora nas últimas 3 h (pelo que este celular enviou), ou 0 sem dados suficientes. */
   function ratePerHour() {
+    const hs = lastHours();
+    if (hs && hs.some((x) => x.n)) return lastHourSum(hs);
     const since = Date.now() - 3 * 3600_000, recent = records().filter((r) => r.at >= since && r.added > 0);
     if (!recent.length) return 0;
     const first = Math.min(...recent.map((r) => r.at)), hours = Math.max(0.5, (Date.now() - first) / 3600_000 + 0.25);
@@ -1597,21 +1625,21 @@
     const on = autoRunning(), other = busy() && !on, sw = $("auto-toggle");
     const hold = on ? autoInfo.hold : null;
     const rv = on ? autoInfo.review : null;
-    // Rodízio (ou obra escolhida): várias obras recebendo capítulos; some durante a revisão.
-    const wh = on && !hold && !rv && autoInfo.wheel && autoInfo.wheel.slots.length ? autoInfo.wheel : null;
+    // Rodízio (ou obra escolhida): várias obras recebendo capítulos. A revisão anda junto, no quadro de baixo.
+    const wh = on && !hold && autoInfo.wheel && autoInfo.wheel.slots.length ? autoInfo.wheel : null;
     const focusSlot = wh ? wh.slots.find((x) => x.focus) : null;
     const sending = on && !hold && !autoInfo.idle && !autoInfo.scanning && (sendingId != null || Boolean(wh));
     // Revisão e conferência de rotina são a mesma etapa na faixa: olhar as obras que já estão no site.
     const pickStep = (autoInfo.pick && autoInfo.pick.source) || "fila";
-    const step = !on || hold ? null : rv ? "revisao" : autoInfo.idle ? "espera" : wh ? "fila" : sending ? (pickStep === "conferencia" ? "revisao" : pickStep) : null;
+    const step = !on || hold ? null : autoInfo.idle ? "espera" : wh ? "fila" : rv ? "revisao" : sending ? (pickStep === "conferencia" ? "revisao" : pickStep) : null;
     $("auto-card").dataset.state = on ? (hold ? "hold" : autoInfo.idle ? "idle" : "work") : other ? "busy" : "off";
     sw.setAttribute("aria-checked", String(on));
     sw.disabled = other || !NATIVE;
     $("auto-label").textContent = on ? (autoInfo.since ? `Automático ligado desde ${hhmm(autoInfo.since)}` : "Automático ligado") : "Modo automático";
     $("auto-title").textContent = !on ? (other ? "Outro envio rodando" : "Desligado")
-      : hold ? (/^precisa de você/i.test(hold) ? "Precisa de você" : hold) : rv ? (rv.listing ? "Listando as obras do site" : "Revisando as obras do site")
-      : autoInfo.idle ? "Tudo em dia" : autoInfo.scanning ? "Procurando novidades"
-      : focusSlot ? "Obra escolhida" : wh ? `Enviando ${plural(wh.slots.length, "obra", "obras")}` : sending ? "Enviando" : "Ligado";
+      : hold ? (/^precisa de você/i.test(hold) ? "Precisa de você" : hold) : focusSlot ? "Obra escolhida" : wh ? `Enviando ${plural(wh.slots.length, "obra", "obras")}`
+      : rv ? (rv.listing ? "Listando as obras do site" : "Revisando as obras do site")
+      : autoInfo.idle ? "Tudo em dia" : autoInfo.scanning ? "Procurando novidades" : sending ? "Enviando" : "Ligado";
     if (!on) {
       const t = $("auto-text"); t.classList.remove("pause");
       t.textContent = !NATIVE ? "O modo automático funciona no app do Android (com o envio em segundo plano)." : other ? "Quando o envio atual terminar, você pode ligar o automático." : AUTO_OFF_TEXT;
@@ -1638,29 +1666,28 @@
       $("rv-count").textContent = rv.listing ? "listando…" : `${rv.done.toLocaleString("pt-BR")} de ${plural(rv.total, "obra", "obras")}`;
       const bar = $("rv-bar"); bar.firstElementChild.style.width = `${rv.done > 0 ? Math.max(2, pct) : 0}%`; bar.setAttribute("aria-valuenow", String(pct));
       $("rv-sub").textContent = rv.listing ? "Lendo a lista das obras que já estão no site."
-        : [rv.news ? `${plural(rv.news, "obra com capítulo novo", "obras com capítulos novos")} (+${plural(rv.added, "capítulo", "capítulos")})` : "Nenhuma com capítulo novo até agora",
-          rv.queued ? `as ${rv.queued} da fila vão depois` : ""].filter(Boolean).join(" · ") + ".";
+        : [rv.news ? `${plural(rv.news, "obra com capítulo novo", "obras com capítulos novos")}` : "Nenhuma com capítulo novo até agora", "sem parar a fila"].join(", ") + ".";
     }
     $("auto-review-now").hidden = !on || Boolean(rv) || !NATIVE;
     document.querySelectorAll("#auto-cycle li").forEach((li) => {
-      const order = ["revisao", "fila", "atualizada", "espera"], i = order.indexOf(li.dataset.step), cur = order.indexOf(step);
-      li.className = !on || cur < 0 ? "" : i === cur ? "now" : i < cur ? "past" : "";
+      const order = ["fila", "atualizada", "revisao", "espera"], i = order.indexOf(li.dataset.step), cur = order.indexOf(step);
+      li.className = !on || cur < 0 ? "" : i === cur || (rv && li.dataset.step === "revisao") ? "now" : i < cur ? "past" : "";
       if (i === cur && on) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
     });
     $("auto-cycle").hidden = !on;
     const sub = $("auto-sub");
     // Durante a revisão, o quadro dela já mostra o andamento.
-    sub.hidden = !on || Boolean(rv);
-    if (on && !rv) {
+    sub.hidden = !on;
+    if (on) {
       const parts = !autoInfo.added ? [] : [`${(autoInfo.added || 0).toLocaleString("pt-BR")} capítulo(s) em ${autoInfo.works || 0} obra(s) desde que ligou.`];
       if (autoInfo.updates) parts.push(`${autoInfo.updates} obra(s) atualizada(s) esperando a vez.`);
       const pl = autoInfo.pull;
       if (pl && state.auto.pull !== false && !pl.probing && (pl.seen || pl.queued)) {
-        parts.push(`Obras ${pl.label}: ${pl.seen.toLocaleString("pt-BR")} olhadas${pl.done ? "" : " até agora"}, ${pl.queued.toLocaleString("pt-BR")} postas na fila${pl.onSite ? `, ${pl.onSite.toLocaleString("pt-BR")} já estavam no site` : ""}.`);
+        parts.push(`Catálogo: ${pl.seen.toLocaleString("pt-BR")} obras olhadas${pl.done ? "" : " até agora"}, ${pl.queued.toLocaleString("pt-BR")} novas na fila.`);
       }
       const lr = autoInfo.lastReview;
       if (!rv && lr && lr.at) parts.push(typeof lr.checked === "number"
-        ? `Última revisão às ${hhmm(lr.at)}: ${plural(lr.checked, "obra", "obras")}, ${lr.news ? `${lr.news} com capítulos novos (+${lr.added})` : "todas em dia"}.`
+        ? `Última revisão às ${hhmm(lr.at)}: ${plural(lr.checked, "obra", "obras")}, ${lr.news ? `${lr.news} com capítulos novos` : "todas em dia"}.`
         : `Última revisão às ${hhmm(lr.at)}.`);
       sub.textContent = parts.join(" "); sub.hidden = !parts.length;
     }
@@ -1757,7 +1784,7 @@
   $("auto-review-now").onclick = () => {
     if (!autoRunning()) return;
     askReview(true);
-    toast("A revisão das obras do site começa depois da obra atual.");
+    toast("Conferindo todas as obras do site, uma por uma, junto com a fila.");
   };
   // A estimativa de tempo muda sozinha enquanto a obra é enviada.
   setInterval(() => { if (autoRunning() && sendingId != null && !$("view-panel").hidden) $("auto-eta").textContent = eta(); }, 30_000);
