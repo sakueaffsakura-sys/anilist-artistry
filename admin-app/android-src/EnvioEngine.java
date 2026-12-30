@@ -349,8 +349,6 @@ final class EnvioEngine {
         String fbEmail;
         /** Quando este login foi feito ou renovado: entre a tela e o serviço vale o mais novo. */
         volatile long fbAt;
-        String supabaseUrl;
-        String supabaseKey;
         volatile Session session;
         long paceApi = -1;
         long pacePair = -1;
@@ -385,8 +383,6 @@ final class EnvioEngine {
                 Long at = Json.whole(au.get("at"));
                 c.fbAt = at == null ? 0 : at;
             }
-            c.supabaseUrl = Json.str(m.get("supabaseUrl"));
-            c.supabaseKey = Json.str(m.get("supabaseKey"));
             c.session = Session.from(m.get("session"));
             c.fast = !"safe".equals(Json.str(m.get("speed")));
             Map<String, Object> cy = Json.obj(m.get("cycle"));
@@ -418,8 +414,6 @@ final class EnvioEngine {
             if (fbEmail != null) au.put("email", fbEmail);
             if (fbAt > 0) au.put("at", fbAt);
             m.put("mauth", au);
-            m.put("supabaseUrl", supabaseUrl);
-            m.put("supabaseKey", supabaseKey);
             Session s = session;
             m.put("session", s == null ? null : s.toMap());
             m.put("speed", fast ? "cycle" : "safe");
@@ -1210,50 +1204,17 @@ final class EnvioEngine {
         Map<String, String> h = new LinkedHashMap<>();
         Session s = cfg.session;
         if (s == null) return h;
-        if ("code".equals(s.mode)) { if (s.code != null) h.put("x-ingest-token", s.code); }
-        else if (s.access != null) h.put("authorization", "Bearer " + s.access);
+        if ("code".equals(s.mode) && s.code != null) h.put("x-ingest-token", s.code);
         return h;
     }
 
-    /** Renova a sessão do e-mail antes de vencer (e quando o site responde 401). */
+    /** Better Anime: entra só com o código de envio do painel, que não vence; não há sessão para renovar. */
     private boolean refreshSession() {
-        Session s = cfg.session;
-        if (s == null || !s.isEmail() || s.refresh == null || cfg.supabaseUrl == null || cfg.supabaseKey == null) return false;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            checkStop();
-            Request rq = new Request();
-            rq.method = "POST";
-            rq.url = cfg.supabaseUrl.replaceAll("/+$", "") + "/auth/v1/token?grant_type=refresh_token";
-            rq.headers.put("apikey", cfg.supabaseKey);
-            rq.headers.put("content-type", "application/json");
-            rq.body = Json.stringify(Json.map("refresh_token", s.refresh));
-            rq.timeoutMs = 30_000;
-            Response r;
-            try { r = http.send(rq); }
-            catch (IOException e) { pause(10_000); continue; }
-            if (r.status < 200 || r.status >= 300) return false;
-            Map<String, Object> j;
-            try { j = Json.obj(Json.parse(r.body)); } catch (Json.ParseError e) { return false; }
-            if (j == null || Json.str(j.get("access_token")) == null) return false;
-            Session n = new Session();
-            n.mode = "email";
-            Map<String, Object> user = Json.obj(j.get("user"));
-            n.email = user != null && Json.str(user.get("email")) != null ? Json.str(user.get("email")) : s.email;
-            n.access = Json.str(j.get("access_token"));
-            n.refresh = Json.str(j.get("refresh_token")) != null ? Json.str(j.get("refresh_token")) : s.refresh;
-            Long ttl = Json.whole(j.get("expires_in"));
-            n.expires = clock.now() + (ttl == null || ttl <= 0 ? 3600 : ttl) * 1000L;
-            cfg.session = n;
-            try { host.saveSession(n); } catch (RuntimeException ignored) { /* ok */ }
-            emit("session", "session", n.toMap());
-            return true;
-        }
         return false;
     }
 
     private void ensureFreshSession() {
-        Session s = cfg.session;
-        if (s != null && s.isEmail() && s.expires > 0 && s.expires - clock.now() < 120_000) refreshSession();
+        // nada: o código de envio não precisa de renovação
     }
 
     private static String origin(String url) {

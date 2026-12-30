@@ -3,8 +3,6 @@
   "use strict";
 
   // Valores públicos do site (os mesmos do .env do projeto; não são segredos).
-  const SUPABASE_URL = "https://olaqyjeicgopgolgidig.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_SJco4f_-TAVlgsJkGNIhNQ_VI40Ubey";
   const DEFAULT_SITE = "https://betteranime.org";
   const STORE = "bm-estudio-v1";
 
@@ -12,8 +10,8 @@
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k != null && n.append(k)); return n; };
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (_) { return {}; } };
   let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
-  // Este Estúdio envia só para o Better Anime: endereço antigo do Better Mangá e login por e-mail ficam de fora.
-  if (!state.site || /lovable\.app|bettermanga/i.test(state.site)) state.site = DEFAULT_SITE;
+  // Este Estúdio envia só para o Better Anime (PHP + MySQL), entrando com o código de envio do painel.
+  if (!state.site) state.site = DEFAULT_SITE;
   if (state.session && state.session.mode !== "code") state.session = null;
   // dez/2026: a API/login da MediocreScan passou para o backend do site (api.laranjatoons.com): login por
   // e-mail/senha em /auth/login e renovação em /auth/refresh. apiOrigin() é o endereço (trocável nos ajustes).
@@ -36,7 +34,7 @@
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
-  state.auto = Object.assign({ on: true, review: true, discover: true, requests: true, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
+  state.auto = Object.assign({ on: true, review: true, discover: true, requests: false, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   // Formatos que o automático puxa (29/12: Comic voltou a pedido do dono). "comic" pega Comic e Comic 2, e assim por diante.
   const PULL_FORMATS = [["comic", "Comic"], ["shoujo", "Shoujo"], ["yaoi", "Yaoi"], ["hentai", "Hentai"], ["manga", "Mangá"], ["yuri", "Yuri"]];
@@ -80,31 +78,10 @@
   const rememberCover = (id, src) => { const k = Number(id); if (k && src && covers.get(k) !== src) { covers.delete(k); covers.set(k, src); coversDirty = true; flushSoon(); } };
 
   /* ---------- conta ---------- */
-  async function authRequest(grant, body) {
-    const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {
-      method: "POST", headers: { apikey: SUPABASE_KEY, "content-type": "application/json" }, body: JSON.stringify(body),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const msg = String(j.error_description || j.msg || j.message || "");
-      throw new Error(/invalid login|invalid_grant|credentials/i.test(msg) ? "E-mail ou senha incorretos." : msg || "Não foi possível entrar.");
-    }
-    return { mode: "email", email: (j.user && j.user.email) || body.email || "", access: j.access_token, refresh: j.refresh_token, expires: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
-  }
-  async function refreshSession() {
-    const s = state.session;
-    if (!s || s.mode !== "email" || !s.refresh) return false;
-    // O serviço pode ter renovado antes (e o token de renovação antigo não vale mais): usa o dele.
-    if (Native && typeof Native.events === "function") {
-      try { const r = await Native.events({ since: Number.MAX_SAFE_INTEGER }); if (r && r.session && adoptSession(r.session) && state.session.expires - Date.now() > 5 * 60_000) return true; } catch (_) { /* segue */ }
-    }
-    try {
-      state.session = await authRequest("refresh_token", { refresh_token: state.session.refresh }); save();
-      if (Native && typeof Native.setSession === "function") Native.setSession({ session: state.session }).catch(() => {});
-      return true;
-    } catch (_) { return false; }
-  }
-  const siteHeaders = () => { const s = state.session; if (!s) return {}; return s.mode === "code" ? { "x-ingest-token": s.code } : { authorization: `Bearer ${s.access}` }; };
+  // Só código de envio do painel: não há sessão de e-mail para renovar.
+  async function refreshSession() { return false; }
+
+  const siteHeaders = () => { const s = state.session; return s && s.mode === "code" ? { "x-ingest-token": s.code } : {}; };
   const appVersion = () => (window.BM_VERSION ? `v${window.BM_VERSION}` : "teste");
   const whoText = () => (state.session && state.session.mode === "code" ? `${appVersion()} · código do painel · ${host(state.site)}` : `${appVersion()} · ${state.session ? state.session.email : ""} · ${host(state.site)}`);
 
@@ -174,7 +151,7 @@
   function busy() { return engine.running || nativeRunning; }
   /** O serviço está no modo automático (fica ligado e decide sozinho o que enviar). */
   const autoRunning = () => nativeRunning && jobType === "auto";
-  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, token2: state.token2 || "", mediocreApi: state.mediocreApi || "", mauth: state.mauth || null, session: state.session, supabaseUrl: SUPABASE_URL, supabaseKey: SUPABASE_KEY, speed: state.speed, cycle: state.cycle });
+  const nativeConfig = () => ({ site: state.site || DEFAULT_SITE, token: state.token, token2: state.token2 || "", mediocreApi: state.mediocreApi || "", mauth: state.mauth || null, session: state.session, speed: state.speed, cycle: state.cycle });
   async function nativeApiFetch(url) {
     const r = await Native.mediocreGet({ path: url.slice(apiOrigin().length), token: state.token });
     const body = typeof r.body === "string" ? r.body : "";
@@ -317,14 +294,6 @@
   };
 
   /* ---------- entrar ---------- */
-  function setLoginTab(code) {
-    $("tab-email").setAttribute("aria-selected", String(!code)); $("tab-code").setAttribute("aria-selected", String(code));
-    $("form-email").hidden = code; $("form-code").hidden = !code; $("login-error").hidden = true;
-  }
-  $("tab-email").onclick = () => setLoginTab(false);
-  $("tab-code").onclick = () => setLoginTab(true);
-  // Better Anime: entra só com o código de envio do painel (o site não usa conta do Supabase).
-  setLoginTab(true);
   $("site-url").value = state.site;
   const normalizeSite = (v) => { const s = String(v || "").trim().replace(/\/+$/, ""); return !s ? "" : /^https?:\/\//i.test(s) ? s : `https://${s}`; };
   function showLoginError(msg) { const e = $("login-error"); e.textContent = msg; e.hidden = false; }
@@ -336,12 +305,6 @@
     catch (e) { state.session = before; showLoginError(e.message); }
     finally { button.disabled = false; }
   }
-  $("form-email").onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = $("form-email").querySelector("button"); btn.disabled = true; $("login-error").hidden = true;
-    try { await finishLogin(await authRequest("password", { email: $("email").value.trim(), password: $("password").value }), btn); }
-    catch (err) { btn.disabled = false; showLoginError(err.message); }
-  };
   $("form-code").onsubmit = async (e) => {
     e.preventDefault();
     const btn = $("form-code").querySelector("button"); btn.disabled = true; $("login-error").hidden = true;
@@ -2312,5 +2275,4 @@
   }
   if (state.session) enterMain(); else show("login");
   // Renova a sessão antes de vencer (durante um envio nativo quem renova é o serviço).
-  setInterval(() => { const s = state.session; if (!nativeRunning && s && s.mode === "email" && s.expires - Date.now() < 5 * 60_000) refreshSession(); }, 60_000);
 })();
