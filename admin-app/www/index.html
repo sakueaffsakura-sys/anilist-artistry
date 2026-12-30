@@ -193,9 +193,10 @@
     <div id="view-list" class="view">
       <div id="chips" class="chips" role="tablist" hidden></div>
       <form id="form-search" class="row search" hidden>
-        <input id="search" type="search" placeholder="Nome ou ID da obra" enterkeyhint="search" />
+        <input id="search" type="search" placeholder="Nome ou ID da obra" enterkeyhint="search" autocomplete="off" />
         <button class="btn" type="submit">Buscar</button>
       </form>
+      <div id="recent" class="recent" hidden></div>
       <div id="list-meta" class="list-meta"></div>
       <div id="grid" class="grid"></div>
       <div id="groups"></div>
@@ -264,7 +265,7 @@
     <div id="view-site" class="view" hidden>
       <div id="site-chips" class="chips" role="tablist"></div>
       <form id="form-site-search" class="row search">
-        <input id="site-search" type="search" placeholder="Buscar no site pelo título" enterkeyhint="search" />
+        <input id="site-search" type="search" placeholder="Buscar no site pelo título" enterkeyhint="search" autocomplete="off" />
         <button class="btn" type="submit">Buscar</button>
       </form>
       <div id="site-meta" class="list-meta"></div>
@@ -519,6 +520,7 @@
   <script src="capacitor.js"></script>
   <script src="version.js"></script>
   <script src="parse.js"></script>
+  <script src="busca.js"></script>
   <script src="engine.js"></script>
   <script src="app.js"></script>
 </body>

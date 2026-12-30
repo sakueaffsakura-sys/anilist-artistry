@@ -130,6 +130,21 @@ public class EstudioPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Catálogo guardado no celular, para a busca da tela. */
+    @PluginMethod
+    public void catalog(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            Catalogo c = Catalogo.get(getContext().getFilesDir());
+            r.put("size", c.size());
+            r.put("json", c.json());
+        } catch (RuntimeException e) {
+            r.put("size", 0);
+            r.put("json", "[]");
+        }
+        call.resolve(r);
+    }
+
     /** O dono confirmou na tela que o número `id` é o formato `name` (vale para a tela e para o automático). */
     @PluginMethod
     public void setFormat(PluginCall call) {

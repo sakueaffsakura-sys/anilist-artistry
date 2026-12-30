@@ -1,5 +1,6 @@
 package __PKG__;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.*;
 
@@ -113,7 +114,20 @@ public class RevisaoTest {
         r2.run();
         check(r2.reviewEnd > 0 && r2.sent.containsKey(45L) && r2.sent.get(45L).size() == 2, "revisão guardada continua e termina");
         World c = new World(); c.clash = true; c.run();
-        check(c.refused == 1 && c.logs.stream().anyMatch(l -> l.contains("já é de outra obra")), "título de outra obra: avisa e não insiste (" + c.refused + ")");
+        check(c.refused == 1 && c.logs.stream().anyMatch(l -> l.contains("já está no site com outro código")), "título de outra obra: avisa e não insiste (" + c.refused + ")");
+        // Catálogo da busca: guarda, relê e tira a marca de quem saiu do site.
+        try {
+            File f = File.createTempFile("catalogo", ".json");
+            Catalogo cat = new Catalogo(f);
+            cat.addList(Arrays.asList(Json.map("obr_id", 7, "obr_nome", " Ação \"x\" ", "obr_imagem", "a.webp", "formato", Json.map("formt_nome", "Shoujo"), "capitulos", new ArrayList<Object>(Arrays.asList((Object) Json.map("cap_num", 12))))), 1);
+            cat.setSite(Arrays.asList(Json.map("id", "u-7", "source_mediocre_id", 7, "title", "Ação", "chapter_count", 9, "published", true)), 2);
+            String saved = new Catalogo(f).json();
+            check(saved.equals("[[7,\"Ação \\\"x\\\"\",\"Shoujo\",12,\"a.webp\",\"u-7\",9,1]]"), "catálogo guarda e relê: " + saved);
+            Catalogo again = new Catalogo(f);
+            again.setSite(new ArrayList<Map<String, Object>>(), 3);
+            check(again.json().contains("null,null,null") && again.size() == 1, "obra tirada do site perde a marca, continua na busca");
+            f.delete();
+        } catch (IOException e) { check(false, "catálogo: " + e); }
         if (fails > 0) for (String l : d.logs.subList(0, Math.min(25, d.logs.size()))) System.out.println("  · " + l);
         System.exit(fails == 0 ? 0 : 1);
     }

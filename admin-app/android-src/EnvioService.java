@@ -270,6 +270,7 @@ public class EnvioService extends Service {
                 EnvioWatch.cancel(this);
             }
             e.close();
+            Catalogo.get(getFilesDir()).save(System.currentTimeMillis(), true);
             engine = null;
             finishForeground(endTitle != null ? endTitle : "Envio encerrado", endText != null ? endText : "");
         }
@@ -289,6 +290,8 @@ public class EnvioService extends Service {
         @Override public Map<String, Object> loadPull() { return store.loadPull(); }
         @Override public void savePull(Map<String, Object> pull) { store.savePull(pull); }
         @Override public Map<String, Object> loadUserFormats() { return store.loadUserFormats(); }
+        @Override public void catalog(java.util.List<Map<String, Object>> works) { Catalogo.get(getFilesDir()).addList(works, System.currentTimeMillis()); }
+        @Override public void siteWorks(java.util.List<Map<String, Object>> works) { Catalogo.get(getFilesDir()).setSite(works, System.currentTimeMillis()); }
     };
 
     private void emitLocal(String type, Object... kv) {
