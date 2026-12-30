@@ -37,7 +37,10 @@
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   // Formatos que o automático puxa (29/12: Comic voltou a pedido do dono). "comic" pega Comic e Comic 2, e assim por diante.
   const PULL_FORMATS = [["comic", "Comic"], ["shoujo", "Shoujo"], ["yaoi", "Yaoi"], ["hentai", "Hentai"], ["manga", "Mangá"], ["yuri", "Yuri"]];
-  if (!Array.isArray(state.auto.formats)) state.auto.formats = ["comic", "shoujo", "yaoi", "hentai"];
+  if (!Array.isArray(state.auto.formats)) state.auto.formats = ["comic", "shoujo", "yaoi", "hentai", "manga"];
+  // 30/12 (pedido do dono): Mangás entram no automático, igual Comic e Shoujo. Liga uma vez para quem já tinha o app.
+  let mangaAdded = false;
+  if (!state.auto.mangaV) { if (!state.auto.formats.includes("manga")) { state.auto.formats = state.auto.formats.concat("manga"); mangaAdded = true; } state.auto.mangaV = 1; }
   const pullKeys = () => (state.auto.pull === false ? [] : PULL_FORMATS.map((f) => f[0]).filter((k) => state.auto.formats.includes(k)));
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
   // Ritmo: "cycle" (padrão: lote de 5 capítulos e pausa de 3 min) ou "safe" (1 pedido por minuto).
@@ -387,8 +390,10 @@
 
   /* ---------- rotas (# para o botão voltar do Android funcionar) ---------- */
   const TABS = { explorar: "Explorar", buscar: "Buscar", fila: "Fila do site" };
-  const FORMAT_CHIPS = ["comic", "comic2", "shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
-  const CHIPS = { explorar: [["comic", "Comic"], ["comic2", "Comic 2"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
+  const FORMAT_CHIPS = ["comic", "comic2", "shoujo", "shoujo2", "manga", "yaoi", "yaoi2", "hentai"];
+  // Mangás (30/12): a aba mostra a lista "Mangás recentes" inteira (com as marcas de publicado/na fila), não só o que falta.
+  const FULL_LIST_CHIPS = ["manga"];
+  const CHIPS = { explorar: [["comic", "Comic"], ["comic2", "Comic 2"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["manga", "Mangás"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
   let chip = { explorar: FORMAT_CHIPS.includes(state.chip) ? state.chip : "comic" };
   let current = { tab: "painel" };
   window.addEventListener("hashchange", route);
@@ -583,7 +588,7 @@
         if (page === 1) $("grid").before(pickBar());
         const r = await engine.list(`fmt:${pickView.id}`, page); lastRaw = r.raw; works = r.works; pageable = true;
       }
-      else if (tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
+      else if (tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar) && !FULL_LIST_CHIPS.includes(chip.explorar)) {
         // Lê páginas até achar umas obras que faltam (no máximo 4 por toque) e mostra só essas.
         if (page === 1) scanned = 0;
         let found = [], last = [];
@@ -604,7 +609,8 @@
       }
       else {
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
-        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas";
+        const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || FULL_LIST_CHIPS.includes(kind);
+        if (FULL_LIST_CHIPS.includes(kind)) learn(works);
       }
       if (stale()) return;
       const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
@@ -727,6 +733,11 @@
   function updateMeta() {
     // A fila do site escreve o próprio resumo (renderQueue).
     if (!rows.length || current.tab === "fila" || (current.tab === "explorar" && (chip.explorar === "listas" || chip.explorar === "leitura"))) return;
+    if (current.tab === "explorar" && FULL_LIST_CHIPS.includes(chip.explorar)) {
+      const pub = rows.filter((w) => statusOf(w.id) === "ok").length, upd = rows.filter(hasNewCaps).length;
+      $("list-meta").textContent = `Mangás recentes · ${rows.length} obras · ${pub} no site${upd ? ` (${upd} com capítulo novo)` : ""} · ${rows.length - pub} para enviar`;
+      return;
+    }
     if (current.tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
       const upd = rows.filter(hasNewCaps).length;
       $("list-meta").textContent = `${rows.length - upd} não publicadas · ${upd} com capítulo novo · ${scanned.toLocaleString("pt-BR")} olhadas`;
@@ -2254,6 +2265,7 @@
   }
   /** Ao abrir: se um envio foi cortado (app fechado, atualizado ou encerrado pelo Android), oferece continuar. */
   async function checkResume(nat) {
+    if (mangaAdded) { mangaAdded = false; log("Mangás ligados no automático (Ajustes → Formatos)."); if (autoRunning()) applyToAuto("Mangás ligados: o automático religa para puxar os Mangás também."); }
     if (busy()) return;
     // Automático: o Android fechou o app com ele ligado (ou o app foi atualizado): religa sem perguntar.
     if (nat && nat.job && !nat.running && nat.job.type === "auto") { log("O Android fechou o app com o automático ligado. Religando…"); state.auto.on = true; save(); startNative(Object.assign({}, nat.job, autoJob())); return; }

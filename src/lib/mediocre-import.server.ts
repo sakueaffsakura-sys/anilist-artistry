@@ -31,7 +31,12 @@ function kindFor(work: Row, fallback?: string): string {
   const f = work["formato"];
   const name = typeof f === "string" ? f : f && typeof f === "object" ? (f as Row)["formt_nome"] : null;
   if (work["obr_novel_id"]) return "Novel";
-  const hit = typeof name === "string" ? KINDS.find((k) => k.toLowerCase() === name.toLowerCase()) : undefined;
+  // Sem acento e sem espaço: "Mangá" e "Mangá 2" da MediocreScan entram como Manga (antes caíam em Comic).
+  // Um "2" que o site não tem (Yaoi 2, Mangá 2) vai para o formato base.
+  const key = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const wanted = typeof name === "string" ? key(name) : "";
+  const base = wanted.replace(/\d+$/, "");
+  const hit = wanted ? (KINDS.find((k) => key(k) === wanted) ?? KINDS.find((k) => key(k) === base)) : undefined;
   return hit ?? (fallback && (KINDS as readonly string[]).includes(fallback) ? fallback : "Comic");
 }
 

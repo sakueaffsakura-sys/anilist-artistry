@@ -36,6 +36,10 @@ que não está bloqueado) e envia ao site pelo endpoint `/api/public/mediocre-in
   manutenção ou recusas seguidas da MediocreScan, espera 15 min e tenta de novo (`Retryable`) em vez de desligar;
   chave recusada ou sessão encerrada desligam. Uma obra que falha 2 vezes fica para depois. Se o Android fechar o
   app com o automático ligado, ele volta sozinho (serviço recriado ou ao abrir o app).
+- **Mangás (30/12, pedido do dono):** botão "Mangás" no Explorar com a lista "Mangás recentes" inteira (obras do formato
+  Mangá da MediocreScan, com as marcas de publicada, na fila e capítulo novo, e "Enviar não enviadas desta lista"). O
+  automático passa a puxar Mangá junto com Comic, Shoujo, Yaoi e Hentai (`DEFAULT_FORMATS`; quem já tinha o app ganha o
+  Mangá ligado uma vez, `state.auto.mangaV`). "Mangá"/"Mangá 2" vão ao site como `Manga` (`fixFormatName`).
 - **Visual (29/12):** preto, laranja `#f97316` e Inter, como o site. A fonte vai dentro do app (`www/fonts/inter.woff2`).
   No Painel, a capa da obra que está sendo enviada ilumina o cartão do automático; no rodízio aparecem as capas com uma
   barra cada. Fora do Painel, o automático vira uma barra de uma linha que abre o Painel ao toque.

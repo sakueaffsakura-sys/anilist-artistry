@@ -35,7 +35,8 @@
     if (typeof name !== "string") return work;
     const k = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
     // O site só tem Shoujo2 e Comic2 como "2"; Yaoi 2 e Hentai 2 entram como Yaoi e Hentai.
-    const fixed = k === "shoujo2" ? "Shoujo2" : k === "comic2" ? "Comic2" : k === "yaoi2" ? "Yaoi" : k === "hentai2" ? "Hentai" : null;
+    // Mangá (com ou sem acento, ou "Mangá 2") vai como "Manga", o nome do formato no site.
+    const fixed = k === "shoujo2" ? "Shoujo2" : k === "comic2" ? "Comic2" : k === "yaoi2" ? "Yaoi" : k === "hentai2" ? "Hentai" : k === "manga" || k === "manga2" ? "Manga" : k === "yuri2" ? "Yuri" : null;
     if (fixed) { if (f) f.formt_nome = fixed; else w.formt_nome = fixed; }
     return work;
   }
@@ -361,7 +362,7 @@
     }
 
     /** Abas de formato (05/12: o app é só para estes formatos). */
-    const FORMAT_TABS = ["comic", "comic2", "shoujo", "shoujo2", "yaoi", "yaoi2", "hentai"];
+    const FORMAT_TABS = ["comic", "comic2", "shoujo", "shoujo2", "manga", "yaoi", "yaoi2", "hentai"];
     /** Listas de obras. kind: inicio | novas | atualizadas | ia | recomendacoes | shoujo | shoujo2 | yaoi | yaoi2 | hentai. */
     async function list(kind, page) {
       const off = (size) => (page > 1 ? `offset=${(page - 1) * size}` : "");

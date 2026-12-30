@@ -135,7 +135,7 @@ final class EnvioEngine {
      * o começo do nome sem espaços: "shoujo" pega Shoujo e Shoujo 2, "yaoi" pega Yaoi e Yaoi 2. O automático puxa
      * todas as obras deles e deixa de fora as dos outros formatos.
      */
-    static final String[] DEFAULT_FORMATS = { "comic", "shoujo", "yaoi", "hentai" };
+    static final String[] DEFAULT_FORMATS = { "comic", "shoujo", "yaoi", "hentai", "manga" };
     /** Obras por página nas listas da MediocreScan. */
     static final int PULL_PAGE = 30;
     /** Páginas lidas a cada olhada do automático (a cada 10 min) enquanto a varredura não acaba. */
@@ -2093,7 +2093,9 @@ final class EnvioEngine {
         if (name == null) return;
         String k = formatKey(name);
         // O site só tem Shoujo2 e Comic2 como "2"; Yaoi 2 e Hentai 2 entram como Yaoi e Hentai.
-        String fixed = "shoujo2".equals(k) ? "Shoujo2" : "comic2".equals(k) ? "Comic2" : "yaoi2".equals(k) ? "Yaoi" : "hentai2".equals(k) ? "Hentai" : null;
+        // Mangá (com ou sem acento, ou "Mangá 2") vai como "Manga", o nome do formato no site.
+        String fixed = "shoujo2".equals(k) ? "Shoujo2" : "comic2".equals(k) ? "Comic2" : "yaoi2".equals(k) ? "Yaoi" : "hentai2".equals(k) ? "Hentai"
+            : "manga".equals(k) || "manga2".equals(k) ? "Manga" : "yuri2".equals(k) ? "Yuri" : null;
         if (fixed == null) return;
         if (fm != null) fm.put("formt_nome", fixed);
         else w.put("formt_nome", fixed);
