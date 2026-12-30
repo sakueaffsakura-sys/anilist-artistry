@@ -75,6 +75,17 @@ jobs:
           name: estudio-apk-${{ github.run_number }}
           path: admin-app/estudio-better-manga.apk
           retention-days: 7
+      - name: Publicar o Estúdio Better Anime
+        if: github.ref == 'refs/heads/apk-betteranime'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp estudio-better-manga.apk estudio-better-anime.apk
+          gh release delete estudio-betteranime-apk --yes --cleanup-tag || true
+          gh release create estudio-betteranime-apk estudio-better-anime.apk --target "${{ github.sha }}" \
+            --title "BA Estúdio — versão 1.${{ github.run_number }}" \
+            --notes "Envia mangás da MediocreScan para o Better Anime (betteranime.org). Entre com o código do painel (Mangás → Gerar código)." \
+            --prerelease --latest=false
       - name: Publicar na release
         if: github.ref == 'refs/heads/main'
         env:
