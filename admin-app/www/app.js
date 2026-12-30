@@ -425,6 +425,74 @@
   $("open-requests").onclick = () => go("#/pedidos");
   function navCurrent(tab) { document.querySelectorAll(".bottom-nav button").forEach((b) => { if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }); }
 
+  /* ---------- catálogo no celular: busca na hora, sem pedido à MediocreScan ---------- */
+  const Busca = window.Busca;
+  const catalog = { items: [], byId: new Map(), at: 0, loading: null };
+  function catalogPut(id, w) {
+    const old = catalog.byId.get(id);
+    if (old) { Object.assign(old, w, { key: Busca.norm(w.title) }); return; }
+    const it = Object.assign({ id, key: Busca.norm(w.title) }, w);
+    catalog.byId.set(id, it); catalog.items.push(it);
+  }
+  /** Lê do serviço as obras que ele já viu (no máximo a cada 5 min). */
+  function loadCatalog() {
+    if (!Native || Date.now() - catalog.at < 5 * 60_000) return Promise.resolve();
+    if (!catalog.loading) catalog.loading = Native.catalog().then((r) => {
+      const all = JSON.parse((r && r.json) || "[]");
+      if (!Array.isArray(all)) return;
+      catalog.byId.forEach((it) => { it.site = null; });
+      all.forEach(([id, title, format, last, cover, site, count, published]) => catalogPut(id, { title, format, last, cover, site, count, published }));
+      catalog.at = Date.now();
+    }).catch(() => { /* APK antigo ou sem catálogo: a busca pela MediocreScan continua */ }).finally(() => { catalog.loading = null; });
+    return catalog.loading;
+  }
+  /** O que as listas da tela mostram também entra na busca. */
+  function learn(works) {
+    works.forEach((w) => { if (w && w.id && w.title) { const o = catalog.byId.get(w.id) || {}; catalogPut(w.id, { title: w.title, format: w.format || o.format, last: Math.max(lastCap(w) || 0, Number(o.last) || 0) || null, cover: w.cover || o.cover }); } });
+  }
+  function catalogWork(it) {
+    const w = window.BMParse.parseWork({ obr_id: it.id, obr_nome: it.title, obr_imagem: it.cover || undefined, formt_nome: it.format || undefined });
+    if (it.last > 0) w.chapters = [{ numberValue: Number(it.last) }];
+    return w;
+  }
+  const RECENT = "bm-estudio-buscas";
+  const recent = () => { try { const v = JSON.parse(localStorage.getItem(RECENT) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch (_) { return []; } };
+  function remember(text) { const k = Busca.norm(text); try { localStorage.setItem(RECENT, JSON.stringify([text, ...recent().filter((x) => Busca.norm(x) !== k)].slice(0, 8))); } catch (_) { /* ok */ } }
+  /** Buscar sem texto: as últimas buscas e quantas obras já dá para achar na hora. */
+  function searchHome() {
+    clearList(); rows = [];
+    const list = recent(), box = $("recent");
+    box.innerHTML = ""; box.hidden = !list.length;
+    if (list.length) {
+      box.append(el("p", { className: "muted small", textContent: "Últimas buscas" }));
+      const line = el("div", { className: "recent-list" });
+      list.forEach((t) => { const b = el("button", { type: "button", textContent: t }); b.onclick = () => { $("search").value = t; typed(); }; line.append(b); });
+      const wipe = el("button", { type: "button", className: "link", textContent: "Limpar" });
+      wipe.onclick = () => { try { localStorage.removeItem(RECENT); } catch (_) { /* ok */ } searchHome(); };
+      box.append(line, wipe);
+    }
+    const n = catalog.items.length;
+    empty(n ? `Digite para buscar na hora em ${n.toLocaleString("pt-BR")} obras já vistas. "Buscar" procura na MediocreScan toda.` : "Digite o nome da obra ou o número do ID.");
+    updateSendAll();
+  }
+  let typeTimer = 0, markTimer = 0;
+  /** Enquanto digita: resultados do celular. Só o botão Buscar pede à MediocreScan. */
+  function typed() {
+    clearTimeout(typeTimer); clearTimeout(markTimer);
+    query = $("search").value.trim(); page = 1; loadSeq++; loading = false;
+    if (!query) { searchHome(); return; }
+    const found = Busca.find(catalog.items, query, 60).map(catalogWork);
+    clearList(); $("recent").hidden = true;
+    rows = found;
+    $("grid").append(...found.map(card));
+    $("list-meta").textContent = found.length ? `${found.length === 60 ? "60 mais parecidas" : plural(found.length, "obra", "obras")} no celular. "Buscar" procura na MediocreScan toda.` : "";
+    if (!found.length) empty(`Nada parecido no celular. Toque em Buscar para procurar "${query}" na MediocreScan.`);
+    updateSendAll();
+    const my = loadSeq;
+    markTimer = setTimeout(async () => { await refreshMarks(found.map((w) => w.id)); if (my === loadSeq) updateSendAll(); }, 500);
+  }
+  $("search").addEventListener("input", () => { clearTimeout(typeTimer); typeTimer = setTimeout(typed, 140); });
+
   /* ---------- listas ---------- */
   let page = 1, rows = [], loading = false, query = "", lastRaw = null;
   // Listas já abertas: voltar de uma obra (ou trocar de formato) mostra na hora, no mesmo lugar, sem pedir tudo de novo.
@@ -462,13 +530,19 @@
     });
     $("form-search").hidden = tab !== "buscar";
     clearList();
-    if (tab === "buscar" && !query) { empty("Digite o nome da obra ou o número do ID."); updateSendAll(); return; }
+    $("recent").hidden = true;
+    if (tab === "buscar") {
+      loadCatalog().then(() => { if (current.tab === "buscar" && !$("view-list").hidden && !rows.length && !loading) typed(); });
+      if (query && restoreList()) return;
+      // Voltou depois de muito tempo: mostra o que há no celular; a MediocreScan só no botão Buscar.
+      typed(); return;
+    }
     if (!fresh && restoreList()) return;
     loadPage();
   }
   function clearList() { document.querySelectorAll(".fmt-pick").forEach((x) => x.remove()); $("grid").innerHTML = ""; $("groups").innerHTML = ""; $("list-meta").textContent = ""; $("more").hidden = true; $("list-empty").hidden = true; }
   function empty(text) { const e = $("list-empty"); e.textContent = text; e.hidden = false; }
-  $("form-search").onsubmit = (e) => { e.preventDefault(); query = $("search").value.trim(); if (query.length < 1) return; page = 1; rows = []; clearList(); loadPage(); };
+  $("form-search").onsubmit = (e) => { e.preventDefault(); clearTimeout(typeTimer); clearTimeout(markTimer); query = $("search").value.trim(); if (query.length < 1) return; $("search").blur(); remember(query); page = 1; rows = []; loadSeq++; loading = false; $("recent").hidden = true; clearList(); loadPage(); };
   $("more").onclick = () => { page++; loadPage(); };
 
   async function loadPage() {
@@ -486,7 +560,25 @@
         const r = await engine.lists(); if (stale()) return; lastRaw = r.raw; return renderGroups(r.lists);
       } else if (tab === "explorar" && chip.explorar === "leitura") {
         const r = await engine.reading(); if (stale()) return; lastRaw = r.raw; return renderReading(r.chapters);
-      } else if (tab === "buscar") { const r = await engine.search(query, page); lastRaw = r.raw; works = r.works; pageable = !/^\d+$/.test(query); }
+      } else if (tab === "buscar") {
+        const isId = /^\d+$/.test(query), local = page === 1 ? Busca.find(catalog.items, query, 30).map(catalogWork) : [];
+        let r;
+        try {
+          r = await engine.search(query, page); if (stale()) return;
+          // O texto inteiro não achou nada (nem no celular): tenta uma vez só com a palavra principal.
+          const word = !r.works.length && !local.length && !isId && page === 1 ? Busca.mainWord(query) : null;
+          if (word) { $("list-meta").textContent = `Nada com esse nome. Tentando "${word}"…`; r = await engine.search(word, 1); if (stale()) return; }
+        } catch (e) {
+          if (stale()) return;
+          if (!local.length) throw e;
+          toast(`${e.message} Mostrando as obras do celular.`);
+          r = { works: [], raw: null };
+        }
+        lastRaw = r.raw; learn(r.works);
+        works = Busca.rank(r.works, query, (w) => w.title);
+        pageable = !isId && r.works.length > 0;
+        works = works.concat(local.filter((w) => !works.some((x) => x.id === w.id)));
+      }
       else if (tab === "explorar" && pickView && pickView.key === chip.explorar) {
         if (page === 1) $("grid").before(pickBar());
         const r = await engine.list(`fmt:${pickView.id}`, page); lastRaw = r.raw; works = r.works; pageable = true;
@@ -496,7 +588,7 @@
         if (page === 1) scanned = 0;
         let found = [], last = [];
         for (let i = 0; i < 4; i++) {
-          const r = await engine.list(chip.explorar, page); if (stale()) return; lastRaw = r.raw; last = r.works; scanned += last.length;
+          const r = await engine.list(chip.explorar, page); if (stale()) return; lastRaw = r.raw; last = r.works; scanned += last.length; learn(last);
           await refreshMarks(last.map((w) => w.id)); if (stale()) return;
           found = found.concat(last.filter((w) => worthShowing(w) && !rows.some((x) => x.id === w.id) && !found.some((x) => x.id === w.id)));
           if (last.length < 30 || found.length >= 9) break;
@@ -520,7 +612,7 @@
       await refreshMarks(fresh.map((w) => w.id)); if (stale()) return;
       $("grid").append(...fresh.map(card));
       $("more").hidden = !pageable || works.length === 0;
-      if (!rows.length) empty(tab === "fila" ? "A fila do site está vazia." : "Nenhuma obra encontrada.");
+      if (!rows.length) empty(tab === "buscar" ? `Nada com "${query}". Tente o título original, em inglês ou o ID da obra.` : "Nenhuma obra encontrada.");
     } catch (e) {
       if (stale()) return;
       if (!rows.length) { empty(e.message); if (e.candidates && e.candidates.length && tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) showPick(e.candidates); }
@@ -587,7 +679,7 @@
     const a = state.auto;
     const order = a.works > 1
       ? `Ordem do automático: ${a.works} obras ao mesmo tempo${a.perWork > 0 ? `, ${a.perWork} capítulos para cada uma por vez` : ""}. Entram primeiro as pedidas por leitores e as obras do site que ganharam capítulos, depois a ordem da fila. "Agora" manda uma obra na frente de tudo.`
-      : `Ordem do automático: pedidas por leitores, depois obras do site que ganharam capítulos na MediocreScan, depois ${a.firstPass > 0 ? `os primeiros ${a.firstPass} capítulos de cada obra nova e então o resto` : "a ordem de chegada"}.`;
+      : `Ordem do automático: pedidas por leitores primeiro; depois a obra da vez, até o fim, dividindo o lote com as obras do site que ganharam capítulos. Obra com título que já está no site com outro código sai da fila sozinha.`;
     const more = totalAll > items.length ? ` Mostrando as ${items.length} primeiras de ${totalAll.toLocaleString("pt-BR")}.` : "";
     $("groups").append(el("details", { className: "queue-order" }, el("summary", { textContent: "Como a fila anda" }), el("p", { className: "hint" }, document.createTextNode(order + more + (known ? ` Faltam ${known.toLocaleString("pt-BR")} capítulos nas obras já começadas${rate ? ` (~${Math.max(1, Math.round(known / rate))} h no ritmo atual)` : ""}.` : "")))));
     const clear = el("button", { type: "button", className: "btn ghost small", textContent: "Esvaziar a fila" });
@@ -909,7 +1001,12 @@
     pickGroup = g;
     $("pick-head").append(...requestInfo(g));
     $("pick-search").value = g.title.slice(0, 80);
-    searchPick(g.title);
+    await loadCatalog();
+    if (pickGroup !== g) return;
+    // Já vi essa obra: mostra na hora, sem gastar pedido. "Buscar" procura na MediocreScan.
+    const near = Busca.find(catalog.items, g.title, 12), same = near.filter((it) => it.key === titleKey(g.title));
+    if (same.length) await showPicks(g, near.map(catalogWork), "Obras já vistas pelo app. Toque em Buscar para procurar na MediocreScan.");
+    else searchPick(g.title);
   }
   $("form-pick").onsubmit = (e) => { e.preventDefault(); const q = $("pick-search").value.trim(); if (q) searchPick(q); };
   $("pick-reject").onclick = async () => {
@@ -924,12 +1021,23 @@
     const g = pickGroup; if (!g) return;
     $("pick-list").innerHTML = ""; $("pick-empty").hidden = true; $("pick-meta").textContent = "Procurando na MediocreScan…";
     try {
-      const r = await engine.search(text, 1);
-      const want = titleKey(g.title);
-      const works = (r.works || []).slice().sort((a, b) => Number(titleKey(b.title) === want) - Number(titleKey(a.title) === want));
+      let r = await engine.search(text, 1);
+      const word = (r.works || []).length ? null : Busca.mainWord(text);
+      if (word) r = await engine.search(word, 1);
+      learn(r.works || []);
+      const near = Busca.find(catalog.items, text, 6).map(catalogWork).filter((w) => !(r.works || []).some((x) => x.id === w.id));
+      if (pickGroup !== g) return;
+      await showPicks(g, Busca.rank((r.works || []).concat(near), g.title, (w) => w.title), "Toque na capa para conferir a obra.");
+    } catch (e) { $("pick-meta").textContent = ""; const x = $("pick-empty"); x.textContent = e.message; x.hidden = false; }
+  }
+  async function showPicks(g, works, hint) {
+    const want = titleKey(g.title);
+    $("pick-list").innerHTML = ""; $("pick-empty").hidden = true;
+    {
       await refreshMarks(works.map((w) => w.id));
+      if (pickGroup !== g) return;
       const same = works.filter((w) => titleKey(w.title) === want).length;
-      $("pick-meta").textContent = works.length ? `${works.length} resultado(s)${same ? ` · ${same} com o mesmo nome do pedido` : ""}. Toque na capa para conferir a obra.` : "";
+      $("pick-meta").textContent = works.length ? `${works.length} resultado(s)${same ? ` · ${same} com o mesmo nome do pedido` : ""}. ${hint}` : "";
       if (!works.length) { const e = $("pick-empty"); e.textContent = "Nada encontrado. Tente outro nome (título original ou em inglês) ou o ID da obra."; e.hidden = false; }
       works.forEach((w) => {
         const st = statusOf(w.id);
@@ -943,7 +1051,7 @@
         choose.onclick = () => linkRequest(g, w);
         $("pick-list").append(el("li", { className: "pick-item" }, open, choose));
       });
-    } catch (e) { $("pick-meta").textContent = ""; const x = $("pick-empty"); x.textContent = e.message; x.hidden = false; }
+    }
   }
   /** Obra aberta durante a escolha de um pedido: botão para usar esta obra. */
   function renderRequestCard() {
@@ -1035,20 +1143,45 @@
     $("site-search").value = siteQuery;
     $("site-list").innerHTML = ""; sitePage = 1; loadSite();
   }
-  $("form-site-search").onsubmit = (e) => { e.preventDefault(); siteQuery = $("site-search").value.trim(); $("site-list").innerHTML = ""; sitePage = 1; loadSite(); };
+  let siteTimer = 0, siteSeq = 0;
+  const siteLocal = (text, max) => Busca.find(catalog.items.filter((it) => it.site), text, max)
+    .map((it) => ({ id: it.site, title: it.title, cover_url: catalogWork(it).cover, chapter_count: it.count, kind: it.format, published: Boolean(it.published), source_mediocre_id: it.id }));
+  /** Enquanto digita: acha na hora entre as obras do site que o celular conhece; Buscar pergunta ao site (todas, com leituras e nota). */
+  $("site-search").addEventListener("input", () => {
+    clearTimeout(siteTimer);
+    siteTimer = setTimeout(async () => {
+      const q = $("site-search").value.trim(), my = ++siteSeq;
+      siteQuery = q; siteLoading = false;
+      if (!q) { $("site-list").innerHTML = ""; sitePage = 1; loadSite(); return; }
+      await loadCatalog(); if (my !== siteSeq) return;
+      const found = siteLocal(q, 40);
+      if (!found.length) { $("site-list").innerHTML = ""; sitePage = 1; loadSite(); return; }
+      $("site-list").replaceChildren(...found.map((w) => el("li", {}, siteRow(w))));
+      $("site-empty").hidden = true; $("site-more").hidden = true;
+      $("site-meta").textContent = `${plural(found.length, "obra parecida", "obras parecidas")}. "Buscar" mostra todas, com leituras e nota.`;
+    }, 200);
+  });
+  $("form-site-search").onsubmit = (e) => { e.preventDefault(); clearTimeout(siteTimer); siteSeq++; siteLoading = false; siteQuery = $("site-search").value.trim(); $("site-list").innerHTML = ""; sitePage = 1; loadSite(); };
   $("site-more").onclick = () => { sitePage++; loadSite(); };
   async function loadSite() {
     if (siteLoading) return;
+    const my = ++siteSeq;
     siteLoading = true; $("site-more").hidden = true; $("site-empty").hidden = true; $("site-meta").textContent = "Carregando…";
     try {
-      const r = await engine.siteList(siteFilter, siteQuery, sitePage);
+      const r = await engine.siteList(siteFilter, siteQuery, sitePage); if (my !== siteSeq) return;
       (r.items || []).forEach((w) => $("site-list").append(el("li", {}, siteRow(w))));
       const shown = $("site-list").children.length;
       $("site-meta").textContent = `${r.total} obra(s) no site${siteQuery ? ` com "${siteQuery}"` : ""} · mostrando ${shown}`;
       $("site-more").hidden = shown >= r.total;
+      // O site compara letra por letra; se não achou, mostra as parecidas (acento ou digitação).
+      if (!shown && siteQuery) {
+        await loadCatalog(); if (my !== siteSeq) return;
+        const near = siteLocal(siteQuery, 20);
+        if (near.length) { $("site-list").replaceChildren(...near.map((w) => el("li", {}, siteRow(w)))); $("site-meta").textContent = `Nenhuma com "${siteQuery}" escrito assim. Parecidas:`; return; }
+      }
       if (!shown) { const e = $("site-empty"); e.textContent = siteQuery ? "Nenhuma obra do site com esse título." : "Nenhuma obra aqui ainda."; e.hidden = false; }
     } catch (e) { $("site-meta").textContent = ""; const x = $("site-empty"); x.textContent = e.message; x.hidden = false; }
-    finally { siteLoading = false; }
+    finally { if (my === siteSeq) siteLoading = false; }
   }
   function siteRow(w) {
     const pills = [
@@ -1065,7 +1198,7 @@
         w.views ? el("span", { textContent: `${compact(w.views)} leituras` }) : null,
         rating > 0 ? el("span", { textContent: `nota ${rating.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}` }) : null,
         w.kind ? el("span", { textContent: w.kind }) : null),
-      el("p", { className: "s", textContent: `Atualizada ${fmtDate(w.updated_at)}` }),
+      w.updated_at ? el("p", { className: "s", textContent: `Atualizada ${fmtDate(w.updated_at)}` }) : null,
       el("div", {}, ...pills));
     const b = el("button", { type: "button", className: "site-row" }, coverImg(w.cover_url, w.title), info, el("span", { className: "chev", textContent: "›", ariaHidden: "true" }));
     b.onclick = () => go(`#/gerir/${w.id}`);
@@ -1964,7 +2097,7 @@
     $("sw-firstpass").hidden = n > 1;
     const lote = state.speed === "safe" ? 5 : state.cycle.batch;
     $("wheel-hint").textContent = n <= 1
-      ? `Uma obra de cada vez${per > 0 ? `, ${per} capítulos por vez` : ", até o fim"}, como antes. Ponha 2 ou mais para dividir os lotes entre várias obras.`
+      ? `Uma obra da fila de cada vez, até o fim. Quando ela não enche o lote de ${lote}, entram junto as obras do site que ganharam capítulos e a próxima da fila. Ponha 2 ou mais para dividir os lotes entre várias obras.`
       : `O lote de ${lote} é dividido entre as ${n} obras: ${lote >= n ? `${Math.floor(lote / n)}${lote % n ? " ou mais" : ""} capítulo${Math.floor(lote / n) === 1 && !(lote % n) ? "" : "s"} de cada` : `1 capítulo de cada, ${lote} por lote, em roda`}. `
         + (per > 0 ? `Cada obra recebe ${per} capítulos e dá a vez para a próxima da fila; o resto dela vem na próxima vez. ` : "Cada obra fica até receber tudo o que falta. ")
         + "Pedidas por leitores e obras que ganharam capítulos entram primeiro. Para mandar uma obra específica, abra a obra e toque em Enviar agora.";

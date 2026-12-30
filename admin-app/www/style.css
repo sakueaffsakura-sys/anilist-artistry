@@ -116,6 +116,9 @@ summary::-webkit-details-marker { display: none; }
 .chips button[aria-selected="true"] { color: var(--paper); }
 .chips button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
 .search { margin: 4px 0 12px; }
+.recent { margin: 4px 0 18px; }
+.recent-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
+.recent-list button { min-height: 44px; max-width: 100%; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--paper); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-meta { color: var(--muted); font-size: 13px; margin: 0 0 12px; min-height: 18px; }
 .list-meta:empty { display: none; }
 .queue-order { margin: -4px 0 10px; }
