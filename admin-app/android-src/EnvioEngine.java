@@ -1273,7 +1273,7 @@ final class EnvioEngine {
         for (;;) {
             if (!quiet) checkStop();
             if (!quiet) ensureFreshSession();
-            String base = cfg.site == null || cfg.site.isEmpty() ? "https://anilist-artistry.lovable.app" : cfg.site.replaceAll("/+$", "");
+            String base = cfg.site == null || cfg.site.isEmpty() ? "https://betteranime.org" : cfg.site.replaceAll("/+$", "");
             String endpoint = base + "/api/public/mediocre-ingest";
             Request rq = new Request();
             rq.method = "POST";

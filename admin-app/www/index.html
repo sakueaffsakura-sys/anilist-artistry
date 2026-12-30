@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
-  <title>Estúdio Better Mangá</title>
+  <title>Estúdio Better Anime</title>
   <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -13,13 +13,13 @@
   <section id="login" class="screen" hidden>
     <div class="login-wrap">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">BM</span>
+        <span class="brand-mark" aria-hidden="true">BA</span>
         <div>
           <h1>Estúdio</h1>
-          <p>Leia e publique obras da MediocreScan no Better Mangá pelo seu celular.</p>
+          <p>Leia e publique mangás da MediocreScan no Better Anime pelo seu celular.</p>
         </div>
       </div>
-      <div class="segmented" role="tablist" aria-label="Forma de entrar">
+      <div class="segmented" role="tablist" aria-label="Forma de entrar" hidden>
         <button type="button" role="tab" id="tab-email" aria-selected="true">E-mail e senha</button>
         <button type="button" role="tab" id="tab-code" aria-selected="false">Código do painel</button>
       </div>
@@ -31,7 +31,7 @@
       </form>
       <form id="form-code" class="stack" hidden>
         <label>Código de envio<input id="code" autocomplete="off" spellcheck="false" required /></label>
-        <p class="hint">Se você entra no site com o Google, gere um código no painel em admin/mediocre → "Gerar código da automação" e cole aqui.</p>
+        <p class="hint">No painel do Better Anime, abra <b>Mangás</b> → <b>Gerar código</b>, copie e cole aqui.</p>
         <button class="btn primary" type="submit">Entrar com código</button>
       </form>
       <details class="more">
@@ -49,11 +49,11 @@
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
       </button>
       <div class="topbar-title">
-        <span class="brand-mark small" id="brand" aria-hidden="true">BM</span>
+        <span class="brand-mark small" id="brand" aria-hidden="true">BA</span>
         <div class="min0"><strong id="page-title">Estúdio</strong><span id="who"></span></div>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="icon-btn" id="open-requests" aria-label="Pedidos dos leitores">
+        <button type="button" class="icon-btn" id="open-requests" aria-label="Pedidos dos leitores" hidden>
           <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path fill="currentColor" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v9h3.5a3.5 3.5 0 0 0 7 0H19V5zm3 3h8v2H8zm0-3h8v2H8z"/></svg>
           <span class="count" id="requests-count" hidden></span>
         </button>
@@ -304,7 +304,7 @@
       <p id="m-empty" class="empty" hidden>Nenhum capítulo no site.</p>
       <div class="danger-zone">
         <strong>Excluir obra do site</strong>
-        <p class="muted small">Apaga a obra e todos os capítulos do Better Mangá. Não dá para desfazer.</p>
+        <p class="muted small">Apaga a obra e todos os capítulos do Better Anime. Não dá para desfazer.</p>
         <button id="m-delete" type="button" class="btn danger small">Excluir obra</button>
       </div>
     </article>

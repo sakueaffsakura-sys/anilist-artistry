@@ -1,5 +1,5 @@
 /*
- * Estúdio Better Mangá — lógica de envio (sem tela).
+ * Estúdio Better Anime — lógica de envio (sem tela).
  * O celular busca na MediocreScan (pelo IP dele, que não está bloqueado) e envia ao site.
  * Ritmo: uma obra por vez até o fim, 5 capítulos por envio, 1 min 12 s entre envios,
  * pausa de 1 minuto quando a API trava. Roda no app e nos testes (Node).

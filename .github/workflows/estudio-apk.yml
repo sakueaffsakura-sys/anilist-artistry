@@ -68,6 +68,13 @@ jobs:
           "$BT/apksigner" sign --ks keystore/estudio.jks --ks-key-alias estudio --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out estudio-better-manga.apk aligned.apk
           "$BT/apksigner" verify estudio-better-manga.apk
           ls -la estudio-better-manga.apk
+      - name: Guardar o APK (ramos apk-*)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: estudio-apk-${{ github.run_number }}
+          path: admin-app/estudio-better-manga.apk
+          retention-days: 7
       - name: Publicar na release
         if: github.ref == 'refs/heads/main'
         env:

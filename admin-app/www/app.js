@@ -1,17 +1,20 @@
-/* Estúdio Better Mangá — telas do app (modelo do MediocreScan Reader + publicar no site). */
+/* Estúdio Better Anime — telas do app (modelo do MediocreScan Reader + publicar no site). */
 (function () {
   "use strict";
 
   // Valores públicos do site (os mesmos do .env do projeto; não são segredos).
   const SUPABASE_URL = "https://olaqyjeicgopgolgidig.supabase.co";
   const SUPABASE_KEY = "sb_publishable_SJco4f_-TAVlgsJkGNIhNQ_VI40Ubey";
-  const DEFAULT_SITE = "https://anilist-artistry.lovable.app";
+  const DEFAULT_SITE = "https://betteranime.org";
   const STORE = "bm-estudio-v1";
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); kids.forEach((k) => k != null && n.append(k)); return n; };
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (_) { return {}; } };
   let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
+  // Este Estúdio envia só para o Better Anime: endereço antigo do Better Mangá e login por e-mail ficam de fora.
+  if (!state.site || /lovable\.app|bettermanga/i.test(state.site)) state.site = DEFAULT_SITE;
+  if (state.session && state.session.mode !== "code") state.session = null;
   // dez/2026: a API/login da MediocreScan passou para o backend do site (api.laranjatoons.com): login por
   // e-mail/senha em /auth/login e renovação em /auth/refresh. apiOrigin() é o endereço (trocável nos ajustes).
   const API_DEFAULT = "https://api.laranjatoons.com";
@@ -320,6 +323,8 @@
   }
   $("tab-email").onclick = () => setLoginTab(false);
   $("tab-code").onclick = () => setLoginTab(true);
+  // Better Anime: entra só com o código de envio do painel (o site não usa conta do Supabase).
+  setLoginTab(true);
   $("site-url").value = state.site;
   const normalizeSite = (v) => { const s = String(v || "").trim().replace(/\/+$/, ""); return !s ? "" : /^https?:\/\//i.test(s) ? s : `https://${s}`; };
   function showLoginError(msg) { const e = $("login-error"); e.textContent = msg; e.hidden = false; }
@@ -881,7 +886,7 @@
     $("w-site-pct").textContent = `${pct}%`;
     $("w-site-bar").firstElementChild.style.width = `${pct}%`; $("w-site-bar").setAttribute("aria-valuenow", String(pct));
     $("w-site").textContent = fresh
-      ? "Esta obra ainda não está no Better Mangá. Publique tudo ou envie capítulos soltos pelo botão de cada um."
+      ? "Esta obra ainda não está no Better Anime. Publique tudo ou envie capítulos soltos pelo botão de cada um."
       : have < total ? `Faltam ${total - have}. Os que já estão no site não são enviados de novo.` : "Está em dia com a MediocreScan.";
   }
   $("w-publish").onclick = () => {
