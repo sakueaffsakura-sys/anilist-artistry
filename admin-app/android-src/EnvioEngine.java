@@ -106,7 +106,7 @@ final class EnvioEngine {
     /** Revisão cortada no meio (app fechado, celular desligado) continua de onde parou se começou há menos disso. */
     static final long REVIEW_RESUME_MS = 7 * 24 * 3600_000L;
     /** Páginas de lista (30 obras cada) e obras abertas uma por uma em cada volta: cabem na pausa entre os lotes. */
-    static final int REVIEW_PAGES_PER_ROUND = 2;
+    static final int REVIEW_PAGES_PER_ROUND = 3;
     static final int REVIEW_OPEN_PER_ROUND = 2;
     /** Espera antes de tentar de novo quando o site não devolve a lista de obras. */
     static final long REVIEW_RETRY_MS = 10 * 60_000L;
@@ -1412,6 +1412,7 @@ final class EnvioEngine {
             long a = count(r, "added");
             added += a;
             skipped += count(r, "skipped");
+            if (a > 0 && siteCount.containsKey(id)) siteCount.put(id, siteCount.get(id) + a);
             if (a > 0) emit("sent", "id", id, "name", name, "added", a);
         }
         return new long[] { added, skipped };
@@ -1938,15 +1939,11 @@ final class EnvioEngine {
             String before = seen.put(id, sig);
             double theirs = listLatest(entry);
             Double ours = siteLatest.get(id);
-            boolean newer;
-            if (theirs >= 0 && ours != null && ours >= 0) {
-                // Dá para comparar: só confere a obra se a MediocreScan tem capítulo depois do último do site.
-                newer = theirs > ours;
-                if (!newer) { upToDate++; listOk.put(id, clock.now()); }
-            } else {
-                // Sem números: primeira vez nesta sessão confere; depois, só se a lista mudou.
-                newer = before == null || (!sig.isEmpty() && !sig.equals(before));
-            }
+            Boolean says = listNewer(id, theirs, ours);
+            boolean exact = ours != null && ours >= 0;
+            // Pelo total (site sem o último capítulo) só o "em dia" vale; o "novo" segue a mudança da lista, para não reabrir obra com buraco a cada olhada.
+            boolean newer = says != null && (exact || !says) ? says : before == null || (!sig.isEmpty() && !sig.equals(before));
+            if (Boolean.FALSE.equals(says)) { upToDate++; listOk.put(id, clock.now()); }
             if (newer) {
                 if (!updates.containsKey(id)) news++;
                 updates.put(id, workNameOf(entry));
@@ -2248,13 +2245,16 @@ final class EnvioEngine {
             // A mesma página já diz quem ganhou capítulo: 30 obras do site conferidas com um pedido só.
             Set<Long> inLine = new HashSet<>(longs(c.get("queued")));
             Map<String, Object> latest = Json.obj(c.get("latest"));
-            if (latest != null) for (Map.Entry<String, Object> e : latest.entrySet()) {
-                long id;
-                try { id = Long.parseLong(e.getKey()); } catch (NumberFormatException x) { continue; }
-                double ours = number(e.getValue()), theirs = last.containsKey(id) ? last.get(id) : -1;
-                if (ours < 0 || theirs < 0 || inLine.contains(id)) continue;
-                if (theirs > ours) { if (updates.put(id, names.get(id)) == null) r.news++; }
-                else listOk.put(id, clock.now());
+            for (Long id : longs(c.get("imported"))) {
+                double theirs = last.containsKey(id) ? last.get(id) : -1;
+                if (inLine.contains(id) || !names.containsKey(id)) continue;
+                Double ours = latest == null || latest.get(String.valueOf(id)) == null ? null : number(latest.get(String.valueOf(id)));
+                Boolean says = listNewer(id, theirs, ours);
+                if (says == null) continue;
+                if (!says) { listOk.put(id, clock.now()); continue; }
+                Long at = openedAt.get(id);
+                if (ours == null && at != null && clock.now() - at < REVIEW_EVERY_MS) continue;
+                if (updates.put(id, names.get(id)) == null) r.news++;
             }
         }
         List<Map<String, Object>> items = new ArrayList<>();
@@ -2480,8 +2480,7 @@ final class EnvioEngine {
      * (em andamento, hiato...), depois as completas; dentro de cada grupo, as mais lidas primeiro. As que estão na
      * fila do site ficam de fora: a fila já cuida delas logo depois da revisão.
      */
-    private Review startReview() throws Soft {
-        emit("review-scan");
+    private List<Map<String, Object>> siteRows() throws Soft {
         List<Map<String, Object>> rows = new ArrayList<>();
         Set<Long> ids = new LinkedHashSet<>();
         for (int page = 1; page <= REVIEW_MAX_PAGES; page++) {
@@ -2492,14 +2491,44 @@ final class EnvioEngine {
             for (Object o : items) {
                 Map<String, Object> m = Json.obj(o);
                 Long id = m == null ? null : Json.whole(m.get("source_mediocre_id"));
-                if (id != null && id > 0 && ids.add(id)) rows.add(m);
+                if (id != null && id > 0 && ids.add(id)) {
+                    rows.add(m);
+                    if (Json.whole(m.get("chapter_count")) != null) siteCount.put(id, count(m, "chapter_count"));
+                }
             }
             long total = count(r, "total"), size = count(r, "pageSize");
             if (size <= 0) size = 30;
             if (items.size() < size || (total > 0 && (long) page * size >= total)) break;
         }
+        return rows;
+    }
+
+    /** Capítulos que o site tem de cada obra (lista do site + os enviados desde então) e quando cada obra foi aberta. */
+    private final Map<Long, Long> siteCount = new HashMap<>(), openedAt = new HashMap<>();
+    private boolean countsRead;
+    private List<Map<String, Object>> rowsMemo;
+    private long rowsAt;
+
+    /**
+     * A lista da MediocreScan mostra capítulo que o site não tem? Com o último capítulo do site a conta é exata. O site
+     * no ar ainda não manda esse número: aí compara com o total (10 no site e o último é o 10 = em dia). null = não dá para saber.
+     */
+    private Boolean listNewer(long id, double theirs, Double latest) {
+        if (theirs < 0) return null;
+        if (latest != null && latest >= 0) return theirs > latest;
+        Long n = siteCount.get(id);
+        if (n == null || theirs < n) return null;
+        return theirs > n;
+    }
+
+    private Review startReview() throws Soft {
+        emit("review-scan");
+        // Lida agora há pouco para as listas: não pede de novo.
+        List<Map<String, Object>> rows = rowsMemo != null && clock.now() - rowsAt < REVIEW_RETRY_MS ? rowsMemo : siteRows();
+        rowsMemo = null;
+        List<Long> all = new ArrayList<>();
+        for (Map<String, Object> m : rows) all.add(Json.whole(m.get("source_mediocre_id")));
         Set<Long> queued = new HashSet<>();
-        List<Long> all = new ArrayList<>(ids);
         for (int i = 0; i < all.size(); i += 100) {
             checkStop();
             Map<String, Object> r = site(Json.map("action", "check", "ids", new ArrayList<>(all.subList(i, Math.min(all.size(), i + 100)))));
@@ -2599,7 +2628,8 @@ final class EnvioEngine {
             it.remove();
             rv.checked++;
         }
-        for (int n = asked ? REVIEW_OPEN_PER_ROUND : 0; n < REVIEW_OPEN_PER_ROUND; n++) {
+        // Enquanto lê as páginas, abre só uma por volta; depois, duas.
+        for (int n = asked ? REVIEW_OPEN_PER_ROUND - 1 : 0; n < REVIEW_OPEN_PER_ROUND; n++) {
             // Rodízio cheio: espera uma vaga para não abrir obras demais de uma vez.
             if (rv.left.isEmpty() || wheel.size() >= opts.works + WHEEL_OPEN_PER_ROUND) break;
             WorkRef w = rv.left.get(0);
@@ -2677,6 +2707,7 @@ final class EnvioEngine {
      */
     private Slot openSlot(long id, String name, int quota, String source, int priority, boolean isFocus) throws Soft {
         inBatch = false;
+        openedAt.put(id, clock.now());
         Object work = mediocre(true, "/obras/" + id);
         if (work == null) {
             site(Json.map("action", "finish", "obraId", id, "added", 0, "remaining", 0));
@@ -2809,6 +2840,13 @@ final class EnvioEngine {
                 added += r[0];
             } catch (Soft x) {
                 sl.skipped += e.getValue().size();
+                if (String.valueOf(x.getMessage()).contains("Envie primeiro os dados")) {
+                    // Título de outra obra do site (outro código): os capítulos nunca entram; não gasta mais pedidos com ela.
+                    sl.pending.clear();
+                    outside.add(sl.id);
+                    log(sl.title + ": esse título já é de outra obra do site, ligada a outro código da MediocreScan. Fica de fora até você resolver em Obras do site.");
+                    continue;
+                }
                 log(sl.title + ": o site recusou os capítulos (" + x.getMessage() + ").");
             }
         }
@@ -3039,6 +3077,11 @@ final class EnvioEngine {
                     nextScan = clock.now() + AUTO_CYCLE_MS;
                     if (full) { nextDiscover = clock.now() + AUTO_DISCOVER_MS; robin = 0; }
                     emit("auto-scan");
+                    // Quantos capítulos o site tem de cada obra, para comparar com as listas (só pedidos ao próprio site).
+                    if (!countsRead) {
+                        countsRead = true;
+                        try { rowsMemo = siteRows(); rowsAt = clock.now(); } catch (Soft e) { log("Lista do site: " + e.getMessage()); }
+                    }
                     if (full && opts.requests) {
                         try { autoRequests(); } catch (Soft e) { log("Pedidos: " + e.getMessage()); }
                     }
