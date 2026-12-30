@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { AlignJustify, BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronsDown, Home, List, Maximize2, MessageCircle, Minus, Moon, Palette, Plus, RotateCw, Settings2, SunMedium } from "lucide-react";
+import { AlignJustify, ArrowLeftRight, BookOpen, GalleryHorizontal, GalleryVertical, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronsDown, Home, List, Maximize2, MessageCircle, Minus, Moon, Palette, Plus, RotateCw, Settings2, SunMedium } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
@@ -16,6 +16,8 @@ import { NovelNarrator } from "@/components/NovelNarrator";
 import { chapterQueryOptions } from "@/lib/chapter-query";
 import { activeProfileId, hasProfileChosen, isWorkAllowed, useActiveProfile } from "@/lib/active-profile";
 import { KidsBlocked } from "@/components/KidsBlocked";
+import { MangaPager } from "@/components/MangaPager";
+import { setReaderPrefs, useReaderPrefs } from "@/lib/reader-mode";
 
 export const Route = createFileRoute("/_authenticated/obra/$slug/$chapter")({
   staticData: { sitemap: false },
@@ -117,6 +119,33 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
   }, [next, prefetchClient]);
 
   const isNovel = obra?.kind === "Novel";
+  // Modo de leitura (dez/2026): Mangás abrem página por página; cada pessoa pode trocar no botão da barra.
+  const readerPrefs = useReaderPrefs(obra?.kind);
+  const paged = !isNovel && readerPrefs.mode === "paginas" && pages.length > 0;
+  const [pageIdx, setPageIdx] = useState(0);
+  const pageIdxRef = useRef(0);
+  const pagedRef = useRef(paged);
+  pagedRef.current = paged;
+  useEffect(() => { setPageIdx(0); pageIdxRef.current = 0; }, [chapterId]);
+  const pagesLenRef = useRef(pages.length);
+  pagesLenRef.current = pages.length;
+  const showPage = (i: number) => {
+    const n = Math.min(Math.max(i, 0), Math.max(pages.length - 1, 0));
+    pageIdxRef.current = n; setPageIdx(n);
+    // A posição de leitura (para "continuar de onde parou") também anda no modo página.
+    window.dispatchEvent(new Event("bm-reader-page"));
+  };
+  const toEnd = () => document.getElementById("reader-end")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // Modo página: o próximo capítulo começa a baixar quando a leitura passa da metade (como na rolagem).
+  const pagedWarm = useRef("");
+  useEffect(() => {
+    if (!paged || !next || pageIdx + 1 < pages.length / 2 || pagedWarm.current === next.id) return;
+    pagedWarm.current = next.id;
+    void prefetchClient.fetchQuery(chapterQueryOptions(next.id)).then((data) => {
+      const first = Array.isArray(data?.pages) ? (data.pages as unknown[]).filter((u): u is string => typeof u === "string").slice(0, 3) : [];
+      for (const url of first) { const img = new Image(); img.decoding = "async"; img.src = url; }
+    }).catch(() => {});
+  }, [paged, next, pageIdx, pages.length, prefetchClient]);
   const novelBlocks = useMemo(
     () => isNovel ? parseNovelContent(chapterContent?.content ?? "") : [],
     [chapterContent, isNovel],
@@ -213,6 +242,7 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
     };
 
     const currentPos = () => {
+      if (pagedRef.current && pagesLenRef.current > 0) return Math.min(1, (pageIdxRef.current + 1) / pagesLenRef.current);
       const max = document.documentElement.scrollHeight - window.innerHeight;
       return max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
     };
@@ -228,7 +258,10 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
       const saved = data?.chapter_id === current.id ? Number(data.scroll_pos) || 0 : 0;
       lastPos = saved;
       void save(saved);
-      if (saved > 0.01 && saved < 0.99) {
+      if (saved > 0.01 && saved < 0.99 && pagedRef.current && pagesLenRef.current > 0) {
+        const at = Math.min(pagesLenRef.current - 1, Math.max(0, Math.round(saved * pagesLenRef.current) - 1));
+        if (at > 0) { pageIdxRef.current = at; setPageIdx(at); toast.info("Continuando de onde você parou"); }
+      } else if (saved > 0.01 && saved < 0.99) {
         // wait for images to lay out, then jump
         let tries = 0;
         const jump = () => {
@@ -252,10 +285,12 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
       }, 800);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("bm-reader-page", onScroll);
     return () => {
       cancelled = true;
       clearTimeout(timer);
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("bm-reader-page", onScroll);
       const pos = currentPos();
       if (Math.abs(pos - lastPos) > 0.01) void save(pos);
     };
@@ -529,6 +564,43 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
             >
               <Palette className="h-5 w-5" />
             </Button>
+            {pages.length > 0 ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                className={iconBtn}
+                aria-label={paged ? "Ler rolando (todas as páginas numa coluna)" : "Ler página por página"}
+                title={paged ? "Ler rolando" : "Ler página por página"}
+                onClick={() => {
+                  // Troca guardando a página em que a pessoa está.
+                  const at = paged ? pageIdx : Math.max(0, pageNow - 1);
+                  setReaderPrefs(obra.kind, { mode: paged ? "rolagem" : "paginas" });
+                  if (paged) {
+                    requestAnimationFrame(() => document.querySelectorAll<HTMLElement>("[data-reader-page]")[at]?.scrollIntoView({ block: "start" }));
+                  } else { pageIdxRef.current = at; setPageIdx(at); window.scrollTo({ top: 0 }); }
+                }}
+              >
+                {paged ? <GalleryVertical className="h-5 w-5" /> : <GalleryHorizontal className="h-5 w-5" />}
+              </Button>
+            ) : null}
+            {paged ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                className={`${iconBtn} ${readerPrefs.direction === "rtl" ? "text-primary" : ""}`}
+                aria-label={readerPrefs.direction === "rtl" ? "Sentido japonês (da direita para a esquerda). Tocar para trocar" : "Sentido ocidental (da esquerda para a direita). Tocar para trocar"}
+                title={readerPrefs.direction === "rtl" ? "Sentido: direita → esquerda" : "Sentido: esquerda → direita"}
+                onClick={() => {
+                  const dir = readerPrefs.direction === "rtl" ? "ltr" : "rtl";
+                  setReaderPrefs(obra.kind, { direction: dir });
+                  toast.info(dir === "rtl" ? "Sentido japonês: a próxima página fica à esquerda" : "Sentido ocidental: a próxima página fica à direita");
+                }}
+              >
+                <ArrowLeftRight className="h-5 w-5" />
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="icon"
@@ -609,13 +681,22 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
           <p className="p-16 text-center text-sm text-muted-foreground">
             Este capítulo ainda não tem páginas.
           </p>
+        ) : paged ? (
+          <MangaPager
+            pages={pages}
+            page={pageIdx}
+            onPage={showPage}
+            direction={readerPrefs.direction}
+            onEnd={toEnd}
+            onBeforeStart={prev ? () => go("prev") : undefined}
+          />
         ) : (
           pages.map((page, pageIndex) => <ReaderPage key={`${page}-${pageIndex}`} src={page} index={pageIndex} />)
         )}
       </main>
 
       <div className={`mx-auto ${isNovel ? novelWidth : "max-w-3xl"} px-4 py-10`}>
-        <div className="reader-end p-5 sm:p-7">
+        <div id="reader-end" className="reader-end scroll-mt-20 p-5 sm:p-7">
           <div className="flex items-start gap-4">
             <Link to="/obra/$slug" params={{ slug }} className="hidden shrink-0 sm:block">
               <img src={coverUrl(obra.cover_url)} alt={`Capa de ${obra.title}`} loading="lazy" decoding="async" className="h-28 w-[74px] rounded-md object-cover" />
@@ -687,7 +768,7 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
       </section>
 
       {pages.length > 0 && !isNovel ? (
-        <div className="reader-page-pill hidden sm:inline-flex" data-hidden={atTop || nearEnd ? "true" : "false"} aria-live="polite">
+        <div className="reader-page-pill hidden sm:inline-flex" data-hidden={paged || atTop || nearEnd ? "true" : "false"} aria-live="polite">
           Página <b>{pageNow}</b> de {pages.length}
         </div>
       ) : null}
@@ -698,7 +779,7 @@ function ChapterReader({ chapterId }: { chapterId: string }) {
         <div className="min-w-0 flex-1 text-center leading-tight">
           <div className="flex justify-center">{chapterSelect}</div>
           <p className="mt-1 text-[11px] font-semibold text-muted-foreground tabular-nums">
-            {pages.length && !isNovel ? `Página ${pageNow} de ${pages.length}` : `Capítulo ${position} de ${total}`}
+            {pages.length && !isNovel ? `Página ${paged ? pageIdx + 1 : pageNow} de ${pages.length}` : `Capítulo ${position} de ${total}`}
           </p>
         </div>
         <Button size="icon" type="button" disabled={!next} onClick={() => go("next")} className="h-10 w-10 shrink-0" aria-label="Próximo capítulo">

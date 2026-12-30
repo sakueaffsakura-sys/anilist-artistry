@@ -752,3 +752,24 @@ html[data-lite] .site-header, html[data-lite] .poster-stats, html[data-lite] .po
 html[data-lite] *, html[data-lite] *::before, html[data-lite] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 html[data-lite] .update-card[data-pinned="true"] { box-shadow: none; }
 html[data-lite] .home-hero-cover { box-shadow: none; }
+
+/* ---------- leitura página por página (Mangás, dez/2026) ---------- */
+.manga-pager { position: relative; }
+.manga-stage { position: relative; display: flex; align-items: center; justify-content: center; height: calc(100svh - 56px - 64px); min-height: 320px; background: #000; user-select: none; -webkit-user-select: none; touch-action: pan-y pinch-zoom; }
+.manga-stage img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.manga-stage[data-state="loading"]::before { content: "Carregando página…"; position: absolute; top: 24px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--muted-foreground); }
+.manga-stage[data-state="loading"] img { opacity: 0; }
+.manga-stage .reader-page-error { position: relative; z-index: 3; background: transparent; }
+.manga-zone { position: absolute; top: 0; bottom: 0; z-index: 2; width: 42%; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.manga-zone.left { left: 0; cursor: w-resize; }
+.manga-zone.right { right: 0; cursor: e-resize; }
+.manga-controls { display: flex; height: 64px; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+.manga-slider { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--muted-foreground); }
+.manga-slider b { color: var(--primary); }
+.manga-slider input { width: 100%; max-width: 420px; accent-color: var(--primary); }
+.reader-mode-pick { display: inline-flex; overflow: hidden; border-radius: 6px; border: 1px solid var(--border); }
+.reader-mode-pick button { padding: 6px 10px; font-size: 12px; font-weight: 700; color: var(--muted-foreground); }
+.reader-mode-pick button[aria-pressed="true"] { background: var(--surface-2); color: var(--primary); }
+@media (max-width: 639px) {
+  .manga-stage { height: calc(100svh - 56px - 64px - 72px); }
+}
