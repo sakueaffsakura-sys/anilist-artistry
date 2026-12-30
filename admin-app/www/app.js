@@ -322,6 +322,9 @@
   const hasNewCaps = (w) => { const ours = marks.latest.get(w.id), theirs = lastCap(w); return statusOf(w.id) === "ok" && ours !== undefined && theirs >= 0 && theirs > ours; };
   /** Abas de formato (05/12, pedido do dono): só obras ainda não publicadas ou com capítulo novo. */
   const worthShowing = (w) => statusOf(w.id) !== "ok" || hasNewCaps(w);
+  // Obras escondidas por já estarem no site (só nas listas do Explorar; listas e leituras pessoais mostram tudo).
+  let hiddenSent = 0;
+  const hidesSent = () => current.tab === "explorar" && chip.explorar !== "listas" && chip.explorar !== "leitura";
   let scanned = 0;
   // Número de formato que o dono está conferindo ("é este o Shoujo 2?"): { key, label, id }.
   let pickView = null;
@@ -523,6 +526,7 @@
     const tab = current.tab;
     if (!hasKey() && tab !== "fila") { $("token-card").hidden = false; empty("Entre na MediocreScan (Ajustes) para ver as obras."); return; }
     const my = ++loadSeq, stale = () => my !== loadSeq;
+    if (page === 1) hiddenSent = 0;
     loading = true; $("more").hidden = true; $("list-empty").hidden = true; $("list-meta").textContent = "Carregando…";
     try {
       let works = [], pageable = false;
@@ -581,12 +585,14 @@
         if (FULL_LIST_CHIPS.includes(kind)) learn(works);
       }
       if (stale()) return;
-      const fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
-      rows = rows.concat(fresh);
+      let fresh = works.filter((w) => !rows.some((r) => r.id === w.id));
       await refreshMarks(fresh.map((w) => w.id)); if (stale()) return;
+      // Explorar (30/12, pedido do dono): obra que já está no site e em dia não aparece. A busca continua achando tudo.
+      if (hidesSent()) { const before = fresh.length; fresh = fresh.filter(worthShowing); hiddenSent += before - fresh.length; }
+      rows = rows.concat(fresh);
       $("grid").append(...fresh.map(card));
       $("more").hidden = !pageable || works.length === 0;
-      if (!rows.length) empty(tab === "buscar" ? `Nada com "${query}". Tente o título original, em inglês ou o ID da obra.` : "Nenhuma obra encontrada.");
+      if (!rows.length) empty(tab === "buscar" ? `Nada com "${query}". Tente o título original, em inglês ou o ID da obra.` : hiddenSent ? `As ${hiddenSent.toLocaleString("pt-BR")} obras daqui já estão no site e em dia.${pageable && works.length ? " Toque em Carregar mais para ver outras." : ""}` : "Nenhuma obra encontrada.");
     } catch (e) {
       if (stale()) return;
       if (!rows.length) { empty(e.message); if (e.candidates && e.candidates.length && tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) showPick(e.candidates); }
@@ -702,8 +708,8 @@
     // A fila do site escreve o próprio resumo (renderQueue).
     if (!rows.length || current.tab === "fila" || (current.tab === "explorar" && (chip.explorar === "listas" || chip.explorar === "leitura"))) return;
     if (current.tab === "explorar" && FULL_LIST_CHIPS.includes(chip.explorar)) {
-      const pub = rows.filter((w) => statusOf(w.id) === "ok").length, upd = rows.filter(hasNewCaps).length;
-      $("list-meta").textContent = `Mangás recentes · ${rows.length} obras · ${pub} no site${upd ? ` (${upd} com capítulo novo)` : ""} · ${rows.length - pub} para enviar`;
+      const upd = rows.filter(hasNewCaps).length;
+      $("list-meta").textContent = `Mangás recentes · ${rows.length - upd} para enviar${upd ? ` · ${upd} com capítulo novo` : ""}${hiddenSent ? ` · ${hiddenSent} já no site (escondidas)` : ""}`;
       return;
     }
     if (current.tab === "explorar" && FORMAT_CHIPS.includes(chip.explorar)) {
@@ -712,7 +718,7 @@
       return;
     }
     const pub = rows.filter((w) => statusOf(w.id) === "ok").length;
-    $("list-meta").textContent = `${rows.length} obras · ${pub} publicadas · ${rows.length - pub} para enviar`;
+    $("list-meta").textContent = `${rows.length} obras · ${rows.length - pub} para enviar${pub ? ` · ${pub} publicadas` : ""}${hiddenSent ? ` · ${hiddenSent} já no site (escondidas)` : ""}`;
   }
 
   /* ---------- obra ---------- */
