@@ -364,7 +364,33 @@
   const FORMAT_CHIPS = ["comic", "comic2", "shoujo", "shoujo2", "manga", "yaoi", "yaoi2", "hentai"];
   // Mangás (30/12): a aba mostra a lista "Mangás recentes" inteira (com as marcas de publicado/na fila), não só o que falta.
   const FULL_LIST_CHIPS = ["manga"];
-  const CHIPS = { explorar: [["comic", "Comic"], ["comic2", "Comic 2"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["manga", "Mangás"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
+  /* ---------- Better Mangá (só leitura) ---------- */
+  // Lista pública das obras da MediocreScan que estão publicadas no Better Mangá (bettermanga.net). O app só lê
+  // esta lista para mostrar e enviar em massa; tudo que é enviado vai para o Better Anime (MySQL).
+  const BM_REST = "https://olaqyjeicgopgolgidig.supabase.co/rest/v1";
+  const BM_KEY = "sb_publishable_SJco4f_-TAVlgsJkGNIhNQ_VI40Ubey";
+  let bmCache = null;
+  async function bmWorks(force) {
+    if (bmCache && !force && Date.now() - bmCache.at < 10 * 60_000) return bmCache.works;
+    const out = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const url = `${BM_REST}/series?select=source_mediocre_id,title,cover_url,kind,latest_chapter_number&source_mediocre_id=not.is.null&published=eq.true&order=updated_at.desc`;
+      const r = await withTimeout(fetch(url, { headers: { apikey: BM_KEY, Range: `${from}-${from + 999}`, "Range-Unit": "items" } }), 30_000);
+      if (!r.ok && r.status !== 206) throw new Error(`Não deu para ler a lista do Better Mangá (erro ${r.status}).`);
+      const page = await r.json().catch(() => []);
+      page.forEach((x) => {
+        const id = Number(x.source_mediocre_id);
+        if (!Number.isSafeInteger(id) || id <= 0 || out.some((w) => w.id === id)) return;
+        const n = Number(x.latest_chapter_number);
+        out.push({ id, title: String(x.title || `Obra ${id}`), cover: x.cover_url || "", format: x.kind === "Manga" ? "Mangá" : x.kind || "",
+          chapters: Number.isFinite(n) ? [{ numberValue: n }] : [] });
+      });
+      if (page.length < 1000) break;
+    }
+    bmCache = { at: Date.now(), works: out };
+    return out;
+  }
+  const CHIPS = { explorar: [["bm", "Do Better Mangá"], ["comic", "Comic"], ["comic2", "Comic 2"], ["shoujo", "Shoujo"], ["shoujo2", "Shoujo 2"], ["manga", "Mangás"], ["yaoi", "Yaoi"], ["yaoi2", "Yaoi 2"], ["hentai", "Hentai"], ["listas", "Listas"], ["leitura", "Leitura"]] };
   let chip = { explorar: FORMAT_CHIPS.includes(state.chip) ? state.chip : "comic" };
   let current = { tab: "painel" };
   window.addEventListener("hashchange", route);
@@ -579,6 +605,11 @@
         if (!rows.length) empty(last.length < 30 ? "Tudo deste formato já está no site e em dia." : "Nada faltando por aqui ainda. Toque em Carregar mais para olhar mais obras.");
         return;
       }
+      else if (tab === "explorar" && chip.explorar === "bm") {
+        $("list-meta").textContent = "Lendo as obras do Better Mangá…";
+        works = await bmWorks(); pageable = false;
+        $("list-meta").textContent = `Conferindo ${works.length.toLocaleString("pt-BR")} obras no Better Anime…`;
+      }
       else {
         const kind = chip.explorar === "destaques" ? "inicio" : chip.explorar;
         const r = await engine.list(kind, page); lastRaw = r.raw; works = r.works; pageable = kind === "novas" || kind === "atualizadas" || FULL_LIST_CHIPS.includes(kind);
@@ -707,6 +738,11 @@
   function updateMeta() {
     // A fila do site escreve o próprio resumo (renderQueue).
     if (!rows.length || current.tab === "fila" || (current.tab === "explorar" && (chip.explorar === "listas" || chip.explorar === "leitura"))) return;
+    if (current.tab === "explorar" && chip.explorar === "bm") {
+      const upd = rows.filter(hasNewCaps).length;
+      $("list-meta").textContent = `Do Better Mangá · ${rows.length - upd} para enviar${upd ? ` · ${upd} com capítulo novo` : ""}${hiddenSent ? ` · ${hiddenSent} já no Better Anime (escondidas)` : ""}`;
+      return;
+    }
     if (current.tab === "explorar" && FULL_LIST_CHIPS.includes(chip.explorar)) {
       const upd = rows.filter(hasNewCaps).length;
       $("list-meta").textContent = `Mangás recentes · ${rows.length - upd} para enviar${upd ? ` · ${upd} com capítulo novo` : ""}${hiddenSent ? ` · ${hiddenSent} já no site (escondidas)` : ""}`;
