@@ -1,6 +1,6 @@
 // Ajustes no projeto Android gerado pelo Capacitor (roda no GitHub, depois de "cap add android").
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, copyFileSync, rmSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 
 const build = Number(process.env.BUILD_NUMBER) || 1;
 
@@ -22,7 +22,12 @@ const main = find("android/app/src/main/java", "MainActivity.java");
 if (!main) throw new Error("MainActivity.java não encontrado");
 const pkg = /package\s+([\w.]+);/.exec(readFileSync(main, "utf8"))[1];
 
-// Tela acesa enquanto o app copia (a cópia roda com o app aberto na frente).
+// Motor de cópia nativo + serviço em primeiro plano + plugin (a cópia continua com o app fechado).
+const javaDir = dirname(main);
+const sources = readdirSync("android-src").filter((f) => f.endsWith(".java"));
+for (const f of sources) writeFileSync(join(javaDir, f), readFileSync(join("android-src", f), "utf8").replace("package __PKG__;", `package ${pkg};`));
+console.log(`Código nativo copiado: ${sources.join(", ")}`);
+
 writeFileSync(main, `package ${pkg};
 
 import android.os.Bundle;
@@ -32,11 +37,28 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(ImportaPlugin.class);
         super.onCreate(savedInstanceState);
+        // Tela acesa com o app aberto na frente (a cópia não depende disso: roda no serviço).
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 }
 `);
+
+// Permissões e o serviço em primeiro plano.
+const manifestPath = "android/app/src/main/AndroidManifest.xml";
+let mf = readFileSync(manifestPath, "utf8");
+const perms = ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+  "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.ACCESS_WIFI_STATE", "android.permission.ACCESS_NETWORK_STATE",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"].filter((p) => !mf.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join("\n");
+if (perms) mf = mf.replace(/<\/manifest>\s*$/, `${perms}\n</manifest>\n`);
+if (!mf.includes(".ImportaService")) {
+  mf = mf.replace("</application>", `        <service android:name=".ImportaService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Cópia de capítulos para o site, pedida pelo usuário, com notificação e botão Parar." />
+        </service>\n    </application>`);
+}
+writeFileSync(manifestPath, mf);
+if (!mf.includes(".ImportaService") || !mf.includes("FOREGROUND_SERVICE_SPECIAL_USE")) throw new Error("Manifesto sem o serviço");
 
 // Ícone próprio (livro aberto com seta, degradê verde-água → roxo), em vetor: fica nítido em qualquer tela.
 const resDir = "android/app/src/main/res";

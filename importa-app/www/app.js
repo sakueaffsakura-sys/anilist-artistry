@@ -117,8 +117,9 @@
   }
 
   /* ---------- obras ---------- */
-  let works = [], filter = "falta", busyId = null, running = false;
-  const missing = (w) => Math.max(0, (Number(w.chapter_count) || 0) - (w.have < 0 ? 0 : w.have));
+  let works = [], filter = "falta", busyId = null, running = false, checking = false;
+  // Faltando = capítulos do Better Mangá − os sem página (nada a copiar) − os que o Better Anime já tem.
+  const missing = (w) => Math.max(0, (Number(w.chapter_count) || 0) - (w.noPages || 0) - (w.have < 0 ? 0 : w.have));
   const shown = () => {
     const q = $("q").value.trim().toLowerCase();
     return works.filter((w) => (filter === "todas" || (filter === "falta" ? missing(w) > 0 || w.have < 0 : missing(w) === 0 && w.have >= 0))
@@ -132,15 +133,15 @@
     const pct = total ? Math.floor((ok / total) * 100) : 0;
     $("pct").textContent = `${pct}%`;
     $("ring-fg").style.strokeDashoffset = String(327 - (327 * pct) / 100);
-    $("btn-all").disabled = running || !works.some((w) => missing(w) > 0 || w.have < 0);
+    $("btn-all").disabled = running || checking || !works.some((w) => missing(w) > 0 || w.have < 0);
   }
 
   function metaText(w) {
-    if (w.error) return el("span", { className: "err", textContent: w.error });
     const m = missing(w);
+    if (w.error && m > 0) return el("span", { className: "err", textContent: w.error });
     if (w.have < 0) return [el("span", { className: "miss", textContent: `${fmt(w.chapter_count)} cap.` }), " · ainda não está no Better Anime"];
     if (m > 0) return [el("span", { className: "miss", textContent: `faltam ${fmt(m)}` }), ` · ${fmt(w.have)} de ${fmt(w.chapter_count)} no Better Anime`];
-    return [el("span", { className: "done", textContent: "em dia" }), ` · ${fmt(w.have)} capítulos`];
+    return [el("span", { className: "done", textContent: "em dia" }), ` · ${fmt(w.have)} capítulos${w.noPages ? ` (${fmt(w.noPages)} sem páginas no Better Mangá)` : ""}`];
   }
 
   function render() {
@@ -150,8 +151,10 @@
     list.slice(0, 400).forEach((w) => {
       const img = w.cover_url ? el("img", { src: w.cover_url, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }) : el("div", { className: "noimg" });
       const go = el("button", { type: "button", className: "go", textContent: busyId === w.mid ? "Copiando" : missing(w) > 0 || w.have < 0 ? "Copiar" : "Conferir" });
-      go.onclick = () => { if (!running) runList([w]); };
-      const li = el("li", { className: `item${busyId === w.mid ? " busy" : ""}` }, img, el("div", { className: "info" }, el("p", { className: "t", textContent: w.title }), el("p", { className: "m" }, metaText(w))), go);
+      go.onclick = () => { if (!running && !checking) runList([w]); };
+      const pct = w.chapter_count ? Math.min(100, (Math.max(0, w.have) / Math.max(1, w.chapter_count - (w.noPages || 0))) * 100) : 0;
+      const li = el("li", { className: `item${busyId === w.mid ? " busy" : ""}` }, img,
+        el("div", { className: "info" }, el("p", { className: "t", textContent: w.title }), el("p", { className: "m" }, metaText(w)), el("div", { className: "pbar" }, el("i", { style: `width:${pct}%` }))), go);
       li.dataset.mid = String(w.mid);
       frag.append(li);
     });
@@ -166,6 +169,8 @@
     li.classList.toggle("busy", busyId === w.mid);
     const m = li.querySelector(".m"); m.innerHTML = ""; m.append(...[].concat(metaText(w)));
     li.querySelector(".go").textContent = busyId === w.mid ? "Copiando" : missing(w) > 0 || w.have < 0 ? "Copiar" : "Conferir";
+    const bar = li.querySelector(".pbar i");
+    if (bar) bar.style.width = `${w.chapter_count ? Math.min(100, (Math.max(0, w.have) / Math.max(1, w.chapter_count - (w.noPages || 0))) * 100) : 0}%`;
     summary();
   }
 
@@ -174,14 +179,15 @@
   const setBar = (f) => { $("bar").style.width = `${Math.max(0, Math.min(1, f)) * 100}%`; };
 
   async function check() {
-    if (running) return;
-    running = true; stopWanted = false; ui();
+    if (checking) return;
+    checking = true; stopWanted = false; ui();
     try {
       setStatus("Lendo as obras do Better Mangá…"); setBar(0.05);
       const list = await bmSeries();
       setStatus("Conferindo o que já está no Better Anime…"); setBar(0.4);
       const have = await baCounts();
-      works = list.map((s) => Object.assign(s, { have: have.has(s.mid) ? have.get(s.mid) : -1 }));
+      const np = (live && live.noPages) || {};
+      works = list.map((s) => Object.assign(s, { have: have.has(s.mid) ? have.get(s.mid) : -1, noPages: Number(np[String(s.mid)] || 0) }));
       works.sort((a, b) => missing(b) - missing(a) || a.title.localeCompare(b.title, "pt-BR"));
       setBar(1);
       const miss = works.reduce((n, w) => n + missing(w), 0);
@@ -189,94 +195,94 @@
       setSub(`${fmt(works.length)} obras da MediocreScan no Better Mangá`);
       log(`Conferido: ${fmt(works.length)} obras, ${fmt(miss)} capítulos faltando.`);
     } catch (e) { fail(e); }
-    finally { running = false; ui(); render(); }
+    finally { checking = false; ui(); render(); if (running && live) applyLive(live); }
   }
 
-  /** Dados da obra no formato que o Better Anime já entende (o mesmo do app Estúdio). */
-  function workPayload(s, caps) {
-    const genres = Array.isArray(s.genres) ? s.genres : [];
-    const tags = genres.filter((g) => typeof g === "string" && g.trim()).map((g) => ({ tag_nome: g }));
-    if (String(s.age_rating || "") === "18") tags.push({ tag_nome: "+18" });
-    return {
-      obr_id: s.mid, obr_nome: s.title, obr_descricao: s.synopsis || "", obr_imagem: s.cover_url || "", obr_banner: s.banner_url || s.cover_url || "",
-      obr_status: s.status || "", formato: { formt_nome: s.kind || "Comic" }, tags,
-      obr_titulos_alternativos: String(s.alt_titles || "").split(/\s*[,;|\n]\s*/).filter(Boolean).slice(0, 20),
-      capitulos: caps.map((c, i) => ({ cap_id: i + 1, cap_num: Number(c.number) })),
-    };
-  }
+  /* ---------- cópia: serviço nativo em segundo plano ---------- */
+  const Native = (() => {
+    const C = window.Capacitor;
+    if (!C || typeof C.isNativePlatform !== "function" || !C.isNativePlatform()) return null;
+    const reg = (window.capacitorExports && window.capacitorExports.registerPlugin) || C.registerPlugin;
+    try { return reg ? reg("Importa") : (C.Plugins && C.Plugins.Importa) || null; } catch (_) { return (C.Plugins && C.Plugins.Importa) || null; }
+  })();
+  let live = null, runStart = 0, capsAtStart = 0;
 
-  async function copyWork(w, doneBefore, grand) {
-    busyId = w.mid; w.error = ""; repaintOne(w);
-    setStatus(`Copiando "${w.title}"`);
-    const caps = (await bmChapters(w.id)).filter((c) => Number.isFinite(Number(c.number)));
-    let added = 0, skipped = 0;
-    for (let round = 0; round < 60; round++) {
-      checkStop();
-      const r = await ba({ action: "work", obraId: w.mid, work: workPayload(w, caps), publish: true });
-      const pend = (r.pendingCapIds || []).filter((id) => Number.isInteger(id) && id >= 1 && id <= caps.length);
-      if (!pend.length) break;
-      const batches = [];
-      for (let i = 0; i < pend.length; i += PER_CALL) batches.push(pend.slice(i, i + PER_CALL));
-      let next = 0;
-      const worker = async () => {
-        while (next < batches.length) {
-          const b = batches[next++];
-          const res = await ba({ action: "chapters", obraId: w.mid, chapters: b.map((id) => {
-            const c = caps[id - 1];
-            const num = Number(c.number);
-            return { capId: id, meta: { cap_num: num, cap_nome: c.title || String(num), cap_conteudo_texto: typeof c.content === "string" && c.content.trim() ? c.content : null }, content: Array.isArray(c.pages) ? c.pages : [] };
-          }) });
-          added += Number(res.added) || 0; skipped += Number(res.skipped) || 0;
-          w.have = Math.max(w.have, 0) + (Number(res.added) || 0);
-          setSub(`"${w.title}": ${fmt(added)} de ${fmt(pend.length)} capítulos`);
-          setBar(grand ? (doneBefore + added) / grand : added / pend.length);
-          repaintOne(w);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(PARALLEL, batches.length) }, worker));
-      if ((Number(r.remaining) || 0) <= pend.length) break; // a obra tinha mais de 2000 capítulos faltando: pede a próxima leva
+  function applyLive(st) {
+    if (!st) return;
+    live = st;
+    const isRun = st.running === true;
+    running = isRun;
+    // Capítulos que cada obra tem agora no Better Anime (o serviço confere depois de cada obra).
+    const have = st.have || {}, errs = st.errors || {}, np = st.noPages || {};
+    works.forEach((w) => {
+      const k = String(w.mid);
+      if (have[k] !== undefined) w.have = Number(have[k]);
+      w.error = errs[k] || "";
+      w.noPages = Number(np[k] || 0);
+    });
+    busyId = isRun && st.currentMid ? Number(st.currentMid) : null;
+    if (isRun && st.currentMid) {
+      // Obra atual: o total sobe ao vivo (o serviço só confere o número exato no fim de cada obra).
+      const w = works.find((x) => x.mid === Number(st.currentMid));
+      if (w) { if (w._start === undefined) w._start = Math.max(0, w.have); w.have = w._start + (Number(st.curDone) || 0); }
     }
-    // Se a obra estava na fila do site (do Estúdio), ela sai como terminada.
-    try { await ba({ action: "finish", obraId: w.mid, added, remaining: 0, defer: false }); } catch (e) { if (e instanceof AuthError || e instanceof Stopped) throw e; }
-    w.have = Math.max(0, w.have);
-    if (skipped && !added) w.error = `${fmt(skipped)} capítulo(s) sem páginas no Better Mangá`;
-    log(`"${w.title}": ${fmt(added)} capítulo(s) copiado(s)${skipped ? `, ${fmt(skipped)} sem páginas` : ""}.`);
-    return added;
+    works.forEach((w) => { if (w.mid !== busyId) delete w._start; });
+    setStatus(st.status || "");
+    setSub(st.sub || "");
+    const tot = Number(st.capsTotal) || 0, done = Number(st.capsDone) || 0;
+    setBar(tot ? done / tot : st.phase === "pronto" ? 1 : 0.05);
+    // Cartão "copiando agora"
+    $("now").hidden = !isRun || !st.currentTitle;
+    if (isRun && st.currentTitle) {
+      $("now-title").textContent = st.currentTitle;
+      if ($("now-cover").getAttribute("src") !== st.currentCover) { $("now-cover").src = st.currentCover || ""; $("now-bg").style.backgroundImage = st.currentCover ? `url("${st.currentCover}")` : "none"; }
+      const cd = Number(st.curDone) || 0, ct = Number(st.curTotal) || 0;
+      $("now-bar").style.width = `${ct ? Math.min(100, (cd / ct) * 100) : 0}%`;
+      $("now-sub").textContent = ct ? `${fmt(cd)} de ${fmt(ct)} capítulos desta obra` : "Lendo os capítulos no Better Mangá…";
+      $("n-works").textContent = `${fmt(Math.min(Number(st.worksDone) + 1, Number(st.worksTotal) || 1))}/${fmt(st.worksTotal)}`;
+      $("n-caps").textContent = fmt(st.capsAdded);
+      const started = Number(st.startedAt) || Date.now(), mins = Math.max(0.5, (Date.now() - started) / 60000);
+      const speed = Number(st.capsDone) / mins;
+      $("n-speed").textContent = speed >= 1 ? fmt(Math.round(speed)) : "—";
+      $("n-eta").textContent = speed >= 1 && tot > done ? eta((tot - done) / speed) : "—";
+    }
+    if (Array.isArray(st.log)) { const ol = $("log"); ol.innerHTML = ""; st.log.slice(0, 200).forEach((l) => ol.append(el("li", { textContent: l }))); }
+    if (!isRun && st.phase === "erro" && /código/i.test(st.status || "")) { logout(st.status); return; }
+    ui();
+    // A lista só é redesenhada por inteiro quando muda de obra (e a cada 10 s): o resto atualiza só a obra atual.
+    const now = Date.now();
+    if (busyId !== applyLive.lastBusy || now - (applyLive.lastRender || 0) > 10000) { applyLive.lastBusy = busyId; applyLive.lastRender = now; render(); }
+    else { const w = works.find((x) => x.mid === busyId); if (w) repaintOne(w); }
   }
+  const eta = (m) => (m < 1 ? "< 1 min" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
 
-  async function runList(list) {
+  async function startCopy(list) {
+    if (!Native) { toast("A cópia só roda no app instalado no celular."); return; }
     if (running) return;
-    running = true; stopWanted = false; ui();
-    const todo = list.filter((w) => w);
-    const grand = todo.reduce((n, w) => n + Math.max(1, missing(w)), 0);
-    let done = 0, total = 0, n = 0;
     try {
-      for (const w of todo) {
-        n++;
-        setStatus(`(${n}/${todo.length}) Copiando "${w.title}"`);
-        try { total += await copyWork(w, done, grand); }
-        catch (e) {
-          if (e instanceof AuthError || e instanceof Stopped) throw e;
-          w.error = e.message; log(`"${w.title}": ${e.message}`);
-        }
-        done += Math.max(1, missing(w) || 0);
-        busyId = null; repaintOne(w);
-      }
-      setBar(1);
-      setStatus(`Pronto: ${fmt(total)} capítulo(s) copiado(s) em ${fmt(todo.length)} obra(s).`);
-      toast("Cópia terminada.");
-    } catch (e) { fail(e); }
-    finally { busyId = null; running = false; stopWanted = false; ui(); render(); }
+      const mids = list && list.length && list.length < works.length ? list.map((w) => w.mid).join(",") : "";
+      await Native.start({ code: state.code, mids });
+      running = true; ui();
+      setStatus("Começando a cópia…"); setSub("");
+      log(list.length === 1 ? `Copiando "${list[0].title}".` : `Cópia de ${fmt(list.length)} obra(s) começou.`);
+      checkBattery(true);
+    } catch (e) { toast(e.message || "Não deu para começar."); }
+  }
+  async function runList(list) { return startCopy(list); }
+
+  async function checkBattery(ask) {
+    if (!Native || !Native.battery) return;
+    try { const r = await Native.battery({ ask: Boolean(ask) }); $("btn-battery").hidden = r.free; } catch (_) { /* ok */ }
   }
 
   function fail(e) {
-    if (e instanceof Stopped) { setStatus("Parado. Toque em Copiar tudo que falta para continuar de onde parou."); log("Parado."); return; }
+    if (e instanceof Stopped) { setStatus("Parado."); return; }
     if (e instanceof AuthError) { log(e.message); toast(e.message); logout(e.message); return; }
     setStatus(e.message || "Algo deu errado."); log(e.message || "erro");
   }
 
   function ui() {
-    $("btn-stop").hidden = !running; $("btn-check").disabled = running; summary();
+    $("btn-stop").hidden = !running; $("btn-check").disabled = checking || running; $("btn-all").hidden = running; summary();
   }
 
   /* ---------- telas ---------- */
@@ -298,16 +304,29 @@
   };
   $("btn-out").onclick = () => { if (running) { toast("Pare a cópia antes de sair."); return; } if (confirm("Sair deste celular? Vai precisar do código de novo.")) logout(); };
   $("btn-check").onclick = check;
-  $("btn-stop").onclick = () => { stopWanted = true; setSub("Parando depois do pedido atual…"); };
+  $("btn-stop").onclick = () => { if (Native) Native.stop(); setSub("Parando depois do pedido atual…"); };
+  $("btn-battery").onclick = () => checkBattery(true);
   $("btn-all").onclick = () => {
     const list = works.filter((w) => missing(w) > 0 || w.have < 0);
     if (!list.length) return;
     const caps = list.reduce((n, w) => n + missing(w), 0);
-    if (!confirm(`Copiar ${fmt(list.length)} obra(s) com ${fmt(caps)} capítulo(s) do Better Mangá para o Better Anime?\n\nDeixe o app aberto na tela. Cada obra vai até o último capítulo.`)) return;
+    if (!confirm(`Copiar ${fmt(list.length)} obra(s) com cerca de ${fmt(caps)} capítulo(s) do Better Mangá para o Better Anime?\n\nA cópia continua em segundo plano e cada obra vai até o último capítulo.`)) return;
     runList(list);
   };
   document.querySelectorAll(".tabs button").forEach((b) => { b.onclick = () => { filter = b.dataset.f; document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b))); render(); }; });
   $("q").oninput = () => { clearTimeout(render.t); render.t = setTimeout(render, 150); };
 
-  if (state.code) { show("main"); check(); } else show("login");
+  async function syncNative() {
+    if (!Native) return;
+    try {
+      const r = await Native.status();
+      if (r && r.state) applyLive(Object.assign({}, r.state, { running: r.running }));
+      else if (r) { running = r.running; ui(); }
+    } catch (_) { /* ok */ }
+  }
+  if (Native && Native.addListener) { try { Native.addListener("state", (st) => applyLive(st)); } catch (_) { /* sem eventos: consulta a cada 3 s */ } }
+  setInterval(() => { if (!document.hidden && state.code) syncNative(); }, 3000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.code) syncNative(); });
+
+  if (state.code) { show("main"); syncNative().then(() => { if (!running) check(); else if (!works.length) check(); }); checkBattery(false); } else show("login");
 })();

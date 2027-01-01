@@ -31,7 +31,11 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Conferir o código
-        run: node --check www/app.js
+        run: |
+          node --check www/app.js
+          mkdir -p /tmp/t/p
+          for f in android-src/ImportaEngine.java android-src/Json.java test/ImportaTest.java; do sed 's/__PKG__/p/' "$f" > "/tmp/t/p/$(basename "$f")"; done
+          javac -encoding UTF-8 -d /tmp/t/o /tmp/t/p/*.java
       - name: Instalar o Capacitor
         run: npm install --no-audit --no-fund
       - name: Copiar o Capacitor para o app

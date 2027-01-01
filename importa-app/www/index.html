@@ -44,6 +44,26 @@
       </div>
     </div>
 
+    <!-- Obra sendo copiada agora -->
+    <div class="now" id="now" hidden>
+      <div class="now-bg" id="now-bg"></div>
+      <div class="now-in">
+        <img id="now-cover" alt="" referrerpolicy="no-referrer">
+        <div class="now-info">
+          <span class="pill"><i class="dot"></i> Copiando agora</span>
+          <h2 id="now-title"></h2>
+          <div class="bar thin"><i id="now-bar"></i></div>
+          <p id="now-sub" class="sub"></p>
+        </div>
+      </div>
+      <div class="now-stats">
+        <div><b id="n-works">—</b><span>obras</span></div>
+        <div><b id="n-caps">—</b><span>capítulos copiados</span></div>
+        <div><b id="n-speed">—</b><span>por minuto</span></div>
+        <div><b id="n-eta">—</b><span>para terminar</span></div>
+      </div>
+    </div>
+
     <div class="run" id="run">
       <p id="status" class="status">Toque em Conferir para comparar os dois sites.</p>
       <div class="bar"><i id="bar"></i></div>
@@ -53,7 +73,8 @@
         <button type="button" class="btn primary" id="btn-all" disabled>Copiar tudo que falta</button>
         <button type="button" class="btn danger" id="btn-stop" hidden>Parar</button>
       </div>
-      <p class="hint small">Deixe o app aberto na tela enquanto copia. A tela fica acesa sozinha.</p>
+      <p class="hint small" id="bg-hint">A cópia continua em segundo plano: pode minimizar, apagar a tela ou fechar o app. Ela aparece na notificação.</p>
+      <button type="button" class="link" id="btn-battery" hidden>Liberar da economia de bateria (recomendado)</button>
     </div>
 
     <nav class="tabs" role="tablist">
