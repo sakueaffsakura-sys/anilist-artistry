@@ -11,7 +11,9 @@
   const load = () => { try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch (_) { return {}; } };
   let state = Object.assign({ site: DEFAULT_SITE, token: "", mauth: null, mediocreApi: "", session: null, font: 17 }, load());
   // Este Estúdio envia só para o Better Anime (PHP + MySQL), entrando com o código de envio do painel.
-  if (!state.site) state.site = DEFAULT_SITE;
+  // Nunca publica no Better Mangá nem no Supabase: só no Better Anime (MySQL).
+  const FORBIDDEN_SITE = /supabase\.|lovable\.|bettermanga|anilist-artistry/i;
+  if (!state.site || FORBIDDEN_SITE.test(state.site)) state.site = DEFAULT_SITE;
   if (state.session && state.session.mode !== "code") state.session = null;
   // dez/2026: a API/login da MediocreScan passou para o backend do site (api.laranjatoons.com): login por
   // e-mail/senha em /auth/login e renovação em /auth/refresh. apiOrigin() é o endereço (trocável nos ajustes).
@@ -34,13 +36,15 @@
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
-  state.auto = Object.assign({ on: true, review: true, discover: true, requests: false, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 10, pull: true }, state.auto || {});
+  state.auto = Object.assign({ on: true, review: true, discover: true, requests: false, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 0, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   // Formatos que o automático puxa (29/12: Comic voltou a pedido do dono). "comic" pega Comic e Comic 2, e assim por diante.
   const PULL_FORMATS = [["comic", "Comic"], ["shoujo", "Shoujo"], ["yaoi", "Yaoi"], ["hentai", "Hentai"], ["manga", "Mangá"], ["yuri", "Yuri"]];
   if (!Array.isArray(state.auto.formats)) state.auto.formats = ["comic", "shoujo", "yaoi", "hentai", "manga"];
   // 30/12 (pedido do dono): Mangás entram no automático, igual Comic e Shoujo. Liga uma vez para quem já tinha o app.
   let mangaAdded = false;
+  // 01/01: a obra com capítulos faltando vai até o último (antes parava em 10 e voltava ao fim da fila).
+  if (!state.auto.allCapsV) { state.auto.perWork = 0; state.auto.allCapsV = 1; }
   if (!state.auto.mangaV) { if (!state.auto.formats.includes("manga")) { state.auto.formats = state.auto.formats.concat("manga"); mangaAdded = true; } state.auto.mangaV = 1; }
   const pullKeys = () => (state.auto.pull === false ? [] : PULL_FORMATS.map((f) => f[0]).filter((k) => state.auto.formats.includes(k)));
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
@@ -112,7 +116,7 @@
       url: () => state.site || DEFAULT_SITE,
       headers: siteHeaders,
       refresh: refreshSession,
-      moved: (origin) => { state.site = origin; save(); $("site-url").value = origin; if (state.session) $("who").textContent = whoText(); },
+      moved: (origin) => { if (FORBIDDEN_SITE.test(origin)) return; state.site = origin; save(); $("site-url").value = origin; if (state.session) $("who").textContent = whoText(); },
     },
     // Números dos formatos (Shoujo, Shoujo 2): guardados na tela; o motor nativo também descobre e guarda os dele.
     formats: {
@@ -203,7 +207,7 @@
     if (e.type === "session") { adoptSession(e.session); return; }
     if (e.type === "mauth") { adoptMauth(e.mauth, true); return; }
     if (e.type === "site-moved") {
-      if (e.origin) { state.site = e.origin; save(); $("site-url").value = e.origin; if (state.session) $("who").textContent = whoText(); }
+      if (e.origin && !FORBIDDEN_SITE.test(e.origin)) { state.site = e.origin; save(); $("site-url").value = e.origin; if (state.session) $("who").textContent = whoText(); }
       return;
     }
     if (e.type === "run-start" || e.type === "chapters-start") { nativeRunning = true; jobType = e.type === "chapters-start" ? "chapters" : e.auto ? "auto" : "works"; showRunning(); }
@@ -295,7 +299,7 @@
 
   /* ---------- entrar ---------- */
   $("site-url").value = state.site;
-  const normalizeSite = (v) => { const s = String(v || "").trim().replace(/\/+$/, ""); return !s ? "" : /^https?:\/\//i.test(s) ? s : `https://${s}`; };
+  const normalizeSite = (v) => { const s = String(v || "").trim().replace(/\/+$/, ""); if (!s || FORBIDDEN_SITE.test(s)) return ""; return /^https?:\/\//i.test(s) ? s : `https://${s}`; };
   function showLoginError(msg) { const e = $("login-error"); e.textContent = msg; e.hidden = false; }
   async function finishLogin(session, button) {
     const before = state.session;
@@ -2131,7 +2135,7 @@
       save(); renderWheelSettings(); applyToAuto("Rodízio salvo: o automático religa com ele.");
     };
   });
-  $("wh-reset").onclick = () => { state.auto.works = 15; state.auto.perWork = 10; save(); renderWheelSettings(); applyToAuto("Rodízio padrão: o automático religa com ele."); };
+  $("wh-reset").onclick = () => { state.auto.works = 15; state.auto.perWork = 0; save(); renderWheelSettings(); applyToAuto("Rodízio padrão: o automático religa com ele."); };
   /** Religa o que estiver rodando no automático para valer a configuração nova. */
   function applyToAuto(msg) {
     if (autoRunning() && NATIVE) { restartAuto = true; Native.stopJob().catch(() => {}); toast(msg || "Aplicando: o automático religa com a configuração nova."); }

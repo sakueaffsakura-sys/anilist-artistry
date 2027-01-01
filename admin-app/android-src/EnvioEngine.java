@@ -369,6 +369,8 @@ final class EnvioEngine {
             Config c = new Config();
             if (m == null) return c;
             c.site = Json.str(m.get("site"));
+            // Nunca publica no Better Mangá nem no Supabase: só no Better Anime (MySQL).
+            if (c.site == null || forbiddenSite(c.site)) c.site = "https://betteranime.org";
             c.token = Json.str(m.get("token"));
             c.token2 = Json.str(m.get("token2"));
             c.mediocreBase = Json.str(m.get("mediocreApi"));
@@ -1217,6 +1219,11 @@ final class EnvioEngine {
         // nada: o código de envio não precisa de renovação
     }
 
+    /** Endereços onde o Estúdio nunca publica (Better Mangá / Supabase). */
+    static boolean forbiddenSite(String url) {
+        return url != null && Pattern.compile("supabase\\.|lovable\\.|bettermanga|anilist-artistry", Pattern.CASE_INSENSITIVE).matcher(url).find();
+    }
+
     private static String origin(String url) {
         java.util.regex.Matcher m = Pattern.compile("^(https?://[^/?#]+)").matcher(url == null ? "" : url);
         return m.find() ? m.group(1).toLowerCase(java.util.Locale.ROOT) : null;
@@ -1256,7 +1263,7 @@ final class EnvioEngine {
             if (r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308) {
                 String next = resolve(endpoint, r.location);
                 String here = origin(endpoint), there = origin(next);
-                if (next != null && next.startsWith("https://") && there != null && !there.equals(here) && hops < 3) {
+                if (next != null && next.startsWith("https://") && there != null && !there.equals(here) && hops < 3 && !forbiddenSite(there)) {
                     hops++;
                     cfg.site = there;
                     try { host.moved(there); } catch (RuntimeException ignored) { /* ok */ }
