@@ -378,9 +378,12 @@
     if (bmCache && !force && Date.now() - bmCache.at < 10 * 60_000) return bmCache.works;
     const out = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const url = `${BM_REST}/series?select=source_mediocre_id,title,cover_url,kind,latest_chapter_number&source_mediocre_id=not.is.null&published=eq.true&order=updated_at.desc`;
-      const r = await withTimeout(fetch(url, { headers: { apikey: BM_KEY, Range: `${from}-${from + 999}`, "Range-Unit": "items" } }), 30_000);
-      if (!r.ok && r.status !== 206) throw new Error(`Não deu para ler a lista do Better Mangá (erro ${r.status}).`);
+      // Sem cabeçalho Range: o fetch nativo do app (CapacitorHttp) falhava com a resposta 206. limit/offset dão o mesmo.
+      const url = `${BM_REST}/series?select=source_mediocre_id,title,cover_url,kind,latest_chapter_number&source_mediocre_id=not.is.null&published=eq.true&order=id.asc&limit=1000&offset=${from}&apikey=${BM_KEY}`;
+      let r;
+      try { r = await withTimeout(fetch(url, { method: "GET", headers: { apikey: BM_KEY, Accept: "application/json" } }), 30_000); }
+      catch (e) { throw new Error("Sem conexão com a lista do Better Mangá. Confira a internet e toque de novo."); }
+      if (!r.ok) throw new Error(`Não deu para ler a lista do Better Mangá (erro ${r.status}).`);
       const page = await r.json().catch(() => []);
       page.forEach((x) => {
         const id = Number(x.source_mediocre_id);
