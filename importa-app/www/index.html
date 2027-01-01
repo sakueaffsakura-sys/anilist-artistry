@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f1a">
+  <title>BA Importa</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Entrar: só o código de envio do painel do Better Anime -->
+  <section id="login" class="screen" hidden>
+    <div class="login-box">
+      <div class="logo big" aria-hidden="true"><svg viewBox="0 0 108 108"><path d="M29,46 C36,42.5 44,42.5 52,47 L52,80 C44,75.5 36,75.5 29,79 Z M56,47 C64,42.5 72,42.5 79,46 L79,79 C72,75.5 64,75.5 56,80 Z M50,24 L58,24 L58,34 L64,34 L54,44 L44,34 L50,34 Z"/></svg></div>
+      <h1>BA Importa</h1>
+      <p class="lead">Copia as obras e os capítulos do Better Mangá para o Better Anime, direto, sem esperar a MediocreScan.</p>
+      <form id="form-code" class="stack">
+        <label class="field"><span>Código de envio</span>
+          <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Cole o código do painel">
+        </label>
+        <p class="hint">No painel do Better Anime, abra <b>Mangás</b> → <b>Gerar código</b>, copie e cole aqui.</p>
+        <button class="btn primary" type="submit">Entrar</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Principal -->
+  <section id="main" class="screen" hidden>
+    <header class="top">
+      <div class="logo" aria-hidden="true"><svg viewBox="0 0 108 108"><path d="M29,46 C36,42.5 44,42.5 52,47 L52,80 C44,75.5 36,75.5 29,79 Z M56,47 C64,42.5 72,42.5 79,46 L79,79 C72,75.5 64,75.5 56,80 Z M50,24 L58,24 L58,34 L64,34 L54,44 L44,34 L50,34 Z"/></svg></div>
+      <div class="top-text"><h1>BA Importa</h1><p id="who">Better Mangá → Better Anime</p></div>
+      <button type="button" class="icon-btn" id="btn-out" aria-label="Sair">
+        <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      </button>
+    </header>
+
+    <div class="hero">
+      <div class="ring"><svg viewBox="0 0 120 120"><circle class="ring-bg" cx="60" cy="60" r="52"/><circle id="ring-fg" class="ring-fg" cx="60" cy="60" r="52"/></svg><div class="ring-num"><b id="pct">0%</b><span>no Better Anime</span></div></div>
+      <div class="hero-stats">
+        <div><b id="s-works">—</b><span>obras no Better Mangá</span></div>
+        <div><b id="s-ok">—</b><span>em dia no Better Anime</span></div>
+        <div><b id="s-miss">—</b><span>capítulos faltando</span></div>
+      </div>
+    </div>
+
+    <div class="run" id="run">
+      <p id="status" class="status">Toque em Conferir para comparar os dois sites.</p>
+      <div class="bar"><i id="bar"></i></div>
+      <p id="sub" class="sub"></p>
+      <div class="row">
+        <button type="button" class="btn ghost" id="btn-check">Conferir</button>
+        <button type="button" class="btn primary" id="btn-all" disabled>Copiar tudo que falta</button>
+        <button type="button" class="btn danger" id="btn-stop" hidden>Parar</button>
+      </div>
+      <p class="hint small">Deixe o app aberto na tela enquanto copia. A tela fica acesa sozinha.</p>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-f="falta" aria-selected="true">Faltando</button>
+      <button type="button" role="tab" data-f="ok">Em dia</button>
+      <button type="button" role="tab" data-f="todas">Todas</button>
+    </nav>
+    <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input id="q" type="search" placeholder="Buscar obra..."></label>
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="empty" hidden></p>
+
+    <details class="log-box"><summary>Registro</summary><ol id="log" class="log"></ol></details>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

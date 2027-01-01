@@ -1,0 +1,72 @@
+name: APK do BA Importa
+
+# Compila o BA Importa (importa-app/): copia obras do Better Mangá para o Better Anime. Publica na release "ba-importa-apk".
+on:
+  push:
+    branches: ["apk-betteranime"]
+    paths: ["importa-app/**", ".github/workflows/ba-importa-apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ba-importa-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: importa-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Conferir o código
+        run: node --check www/app.js
+      - name: Instalar o Capacitor
+        run: npm install --no-audit --no-fund
+      - name: Copiar o Capacitor para o app
+        run: |
+          cp node_modules/@capacitor/core/dist/capacitor.js www/capacitor.js
+          sed -i -E 's#<script src="app\.js"></script>#<script src="capacitor.js"></script><script src="app.js?v=${{ github.run_number }}"></script>#; s#href="style\.css"#href="style.css?v=${{ github.run_number }}"#' www/index.html
+          grep -c "?v=${{ github.run_number }}" www/index.html
+      - name: Gerar o projeto Android
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: npx cap add android && node scripts/patch-android.mjs && npx cap sync android
+      - name: Compilar
+        working-directory: importa-app/android
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee ../build.log
+      - name: Mostrar erros de compilação
+        if: failure()
+        run: |
+          grep -E "error:|\.java:[0-9]+|FAILURE|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done || true
+      - name: Assinar
+        env:
+          KS_PASS: estudio-bm-2026
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks ../admin-app/keystore/estudio.jks --ks-key-alias estudio --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out ba-importa.apk aligned.apk
+          "$BT/apksigner" verify ba-importa.apk
+          ls -la ba-importa.apk
+      - name: Publicar na release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ba-importa-apk --yes --cleanup-tag || true
+          gh release create ba-importa-apk ba-importa.apk --target "${{ github.sha }}" \
+            --title "BA Importa — versão 1.${{ github.run_number }}" \
+            --notes "Copia as obras da MediocreScan que estão no Better Mangá para o Better Anime (betteranime.org), sem usar a MediocreScan. Entre com o código do painel (Mangás → Gerar código)." \
+            --prerelease --latest=false
