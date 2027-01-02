@@ -36,7 +36,7 @@
   // review: ao ligar (e a cada 12 h) o automático revisa as obras do site e manda os capítulos novos antes da fila.
   // works/perWork: rodízio (pedido do dono em 16/11) — 15 obras ao mesmo tempo, 10 capítulos para cada uma por vez.
   // pull: puxar todas as obras Shoujo e Shoujo 2 da MediocreScan (pedido do dono em 03/12).
-  state.auto = Object.assign({ on: true, review: true, discover: true, requests: false, wifiOnly: false, chargingOnly: false, firstPass: 10, works: 15, perWork: 0, pull: true }, state.auto || {});
+  state.auto = Object.assign({ on: true, review: true, discover: true, requests: false, wifiOnly: false, chargingOnly: false, firstPass: 0, works: 1, perWork: 0, pull: true }, state.auto || {});
   // Versão 2: o automático fica sempre ligado (liga sozinho com internet); só desliga se o admin desligar.
   // Formatos que o automático puxa (29/12: Comic voltou a pedido do dono). "comic" pega Comic e Comic 2, e assim por diante.
   const PULL_FORMATS = [["comic", "Comic"], ["shoujo", "Shoujo"], ["yaoi", "Yaoi"], ["hentai", "Hentai"], ["manga", "Mangá"], ["yuri", "Yuri"]];
@@ -45,6 +45,8 @@
   let mangaAdded = false;
   // 01/01: a obra com capítulos faltando vai até o último (antes parava em 10 e voltava ao fim da fila).
   if (!state.auto.allCapsV) { state.auto.perWork = 0; state.auto.allCapsV = 1; }
+  // 01/01: uma obra por vez, com todos os capítulos novos (5, 14, 25…) antes de passar para a próxima.
+  if (!state.auto.seqV) { state.auto.works = 1; state.auto.firstPass = 0; state.auto.perWork = 0; state.auto.seqV = 1; }
   if (!state.auto.mangaV) { if (!state.auto.formats.includes("manga")) { state.auto.formats = state.auto.formats.concat("manga"); mangaAdded = true; } state.auto.mangaV = 1; }
   const pullKeys = () => (state.auto.pull === false ? [] : PULL_FORMATS.map((f) => f[0]).filter((k) => state.auto.formats.includes(k)));
   if (!state.auto.v || state.auto.v < 2) { state.auto.on = true; state.auto.v = 2; }
@@ -2138,7 +2140,7 @@
       save(); renderWheelSettings(); applyToAuto("Rodízio salvo: o automático religa com ele.");
     };
   });
-  $("wh-reset").onclick = () => { state.auto.works = 15; state.auto.perWork = 0; save(); renderWheelSettings(); applyToAuto("Rodízio padrão: o automático religa com ele."); };
+  $("wh-reset").onclick = () => { state.auto.works = 1; state.auto.perWork = 0; state.auto.firstPass = 0; save(); renderWheelSettings(); applyToAuto("Rodízio padrão: o automático religa com ele."); };
   /** Religa o que estiver rodando no automático para valer a configuração nova. */
   function applyToAuto(msg) {
     if (autoRunning() && NATIVE) { restartAuto = true; Native.stopJob().catch(() => {}); toast(msg || "Aplicando: o automático religa com a configuração nova."); }

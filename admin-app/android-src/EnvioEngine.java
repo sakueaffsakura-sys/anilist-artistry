@@ -2568,6 +2568,36 @@ final class EnvioEngine {
         catch (Soft e) { log("Fila do site: " + e.getMessage()); }
     }
 
+    /** Obras da fila que saíram por já estarem completas no site (não abre de novo nesta volta). */
+    private final Set<Long> doneInQueue = new HashSet<>();
+
+    /**
+     * 01/01 (pedido do dono): obra que está na fila, mas já está no site com todos os capítulos (a lista da MediocreScan
+     * mostrou o mesmo último capítulo há pouco e não há capítulo novo), sai da fila sozinha, sem gastar pedido à API.
+     */
+    private void dropComplete(List<Long> queue, Map<Long, Map<String, Object>> info, Map<Long, String> updates) {
+        List<Object> out = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (Long id : queue) {
+            if (doneInQueue.contains(id) || updates.containsKey(id)) continue;
+            if ("running".equals(Json.str(field(info, id, "status")))) continue;
+            Long ok = listOk.get(id);
+            if (ok == null || clock.now() - ok >= LIST_OK_MS || count(info.get(id), "chapters_on_site") == 0) continue;
+            out.add(id);
+            doneInQueue.add(id);
+            String t = Json.str(field(info, id, "title"));
+            names.add(t == null || t.isEmpty() ? "Obra " + id : t.trim());
+        }
+        if (out.isEmpty()) return;
+        try {
+            site(Json.map("action", "queue_remove", "obraIds", out));
+            log((names.size() == 1 ? names.get(0) + " já está" : names.size() + " obras já estão") + " no site com todos os capítulos: fora da fila." + (names.size() > 1 && names.size() <= 5 ? " (" + String.join("; ", names) + ")" : ""));
+            emit("queue-complete", "count", out.size());
+        } catch (Soft e) {
+            log("Fila do site: " + e.getMessage());
+        }
+    }
+
     /** Obra que falhou seguidas vezes vai para o fim da fila: o site só mostra as 50 primeiras, e ela trancaria um lugar. */
     private void sendToEnd(long id, String title) {
         try {
@@ -2609,6 +2639,9 @@ final class EnvioEngine {
         Collections.sort(rows, new Comparator<Map<String, Object>>() {
             @Override
             public int compare(Map<String, Object> a, Map<String, Object> b) {
+                // 01/01: obra do site ainda sem capítulo vem primeiro (os leitores veem a obra vazia).
+                int za = count(a, "chapter_count") == 0 ? 0 : 1, zb = count(b, "chapter_count") == 0 ? 0 : 1;
+                if (za != zb) return za - zb;
                 int ca = "Completo".equalsIgnoreCase(Json.str(a.get("status"))) ? 1 : 0;
                 int cb = "Completo".equalsIgnoreCase(Json.str(b.get("status"))) ? 1 : 0;
                 if (ca != cb) return ca - cb;
@@ -3100,7 +3133,9 @@ final class EnvioEngine {
                 if (onSite < opts.firstPass) quota = (int) (opts.firstPass - onSite);
             }
             Object[] c = new Object[] { id, Json.str(field(info, id, "title")), "fila", prio, quota };
-            (prio > 0 ? cands : rested.containsKey(id) ? later : line).add(c);
+            // Pedida por leitor ou no site sem nenhum capítulo (01/01): passa na frente das atualizadas.
+            boolean empty = info.containsKey(id) && count(info.get(id), "chapters_on_site") == 0;
+            (prio > 0 || (empty && !rested.containsKey(id)) ? cands : rested.containsKey(id) ? later : line).add(c);
         }
         for (Map.Entry<Long, String> u : updates.entrySet())
             if (!inWheel.contains(u.getKey()) && !failedOut(fails, u.getKey())) news.add(new Object[] { u.getKey(), u.getValue(), "atualizada", 0, 0 });
@@ -3271,8 +3306,11 @@ final class EnvioEngine {
                     if (count(info.get(id), "priority") > 0) asked.add(id);
                 }
                 dropClash(bad, asked);
+                dropComplete(queue, info, updates);
                 List<Long> open = new ArrayList<>();
-                for (Long id : queue) if (!failedOut(fails, id)) open.add(id);
+                // 01/01: obra que está no site sem nenhum capítulo entra primeiro, na ordem da fila.
+                for (int pass = 0; pass < 2; pass++)
+                    for (Long id : queue) if (!failedOut(fails, id) && !doneInQueue.contains(id) && (count(info.get(id), "chapters_on_site") == 0) == (pass == 0)) open.add(id);
                 // A fila inteira que o site mostrou saiu: pede as próximas já.
                 if (open.isEmpty() && bad.size() > asked.size()) continue;
                 // Rodízio: abre obras até encher o próximo lote (com 1 obra por vez, as pequenas dividem o lote).
