@@ -205,11 +205,24 @@
     const reg = (window.capacitorExports && window.capacitorExports.registerPlugin) || C.registerPlugin;
     try { return reg ? reg("Importa") : (C.Plugins && C.Plugins.Importa) || null; } catch (_) { return (C.Plugins && C.Plugins.Importa) || null; }
   })();
-  let live = null, runStart = 0, capsAtStart = 0;
+  let live = null;
+  const hhmm = (t) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  function showAuto(st) {
+    const on = Boolean(st && st.auto);
+    $("auto").checked = on;
+    if (st && st.interval) $("interval").value = String(st.interval);
+    const info = $("auto-info");
+    const next = st && Number(st.nextAt);
+    info.classList.toggle("on", on);
+    info.textContent = !on ? "Confere tudo de novo sozinha, mesmo com tudo publicado, e copia o que aparecer."
+      : st && st.running ? `Ligada. Depois desta volta, confere de novo a cada ${$("interval").selectedOptions[0].textContent}.`
+      : next ? `Ligada. Próxima revisão às ${hhmm(next)}. Funciona com o app fechado.` : "Ligada.";
+  }
 
   function applyLive(st) {
     if (!st) return;
     live = st;
+    showAuto(st);
     const isRun = st.running === true;
     running = isRun;
     // Capítulos que cada obra tem agora no Better Anime (o serviço confere depois de cada obra).
@@ -228,7 +241,7 @@
     }
     works.forEach((w) => { if (w.mid !== busyId) delete w._start; });
     setStatus(st.status || "");
-    setSub(st.sub || "");
+    setSub(!isRun && st.auto && Number(st.nextAt) ? `Próxima revisão automática às ${hhmm(Number(st.nextAt))}.` : st.sub || "");
     const tot = Number(st.capsTotal) || 0, done = Number(st.capsDone) || 0;
     setBar(tot ? done / tot : st.phase === "pronto" ? 1 : 0.05);
     // Cartão "copiando agora"
@@ -306,6 +319,18 @@
   $("btn-check").onclick = check;
   $("btn-stop").onclick = () => { if (Native) Native.stop(); setSub("Parando depois do pedido atual…"); };
   $("btn-battery").onclick = () => checkBattery(true);
+  async function setAuto() {
+    if (!Native || !Native.setAuto) { toast("A revisão automática só roda no app instalado."); $("auto").checked = false; return; }
+    const on = $("auto").checked, interval = Number($("interval").value) || 30;
+    try {
+      await Native.setAuto({ on, interval, code: state.code, mids: "" });
+      log(on ? `Revisão automática ligada (a cada ${$("interval").selectedOptions[0].textContent}).` : "Revisão automática desligada.");
+      if (on) checkBattery(true);
+      await syncNative();
+    } catch (e) { toast(e.message || "Não deu para mudar a revisão automática."); }
+  }
+  $("auto").onchange = setAuto;
+  $("interval").onchange = () => { if ($("auto").checked) setAuto(); };
   $("btn-all").onclick = () => {
     const list = works.filter((w) => missing(w) > 0 || w.have < 0);
     if (!list.length) return;
@@ -320,8 +345,8 @@
     if (!Native) return;
     try {
       const r = await Native.status();
-      if (r && r.state) applyLive(Object.assign({}, r.state, { running: r.running }));
-      else if (r) { running = r.running; ui(); }
+      if (r && r.state) applyLive(Object.assign({}, r.state, { running: r.running, auto: r.auto, interval: r.interval, nextAt: r.nextAt }));
+      else if (r) { running = r.running; showAuto(r); ui(); }
     } catch (_) { /* ok */ }
   }
   if (Native && Native.addListener) { try { Native.addListener("state", (st) => applyLive(st)); } catch (_) { /* sem eventos: consulta a cada 3 s */ } }

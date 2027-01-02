@@ -31,6 +31,8 @@ public final class ImportaEngine {
     public static final String BM_REST = "https://olaqyjeicgopgolgidig.supabase.co/rest/v1";
     public static final String BM_KEY = "sb_publishable_SJco4f_-TAVlgsJkGNIhNQ_VI40Ubey";
     static final int PARALLEL = 3, PER_CALL = 5, CAP_PAGE = 250;
+    /** Revisão profunda: em cada volta, esta quantidade de obras que parecem em dia é conferida capítulo por capítulo. */
+    public static final int DEEP_PER_RUN = 40;
 
     /** Avisos para o serviço (notificação) e para a tela. */
     public interface Host {
@@ -54,6 +56,9 @@ public final class ImportaEngine {
     public final AtomicLong worksDone = new AtomicLong(), worksTotal = new AtomicLong();
     public final AtomicLong capsDone = new AtomicLong(), capsTotal = new AtomicLong(), capsFailed = new AtomicLong(), capsAdded = new AtomicLong();
     public volatile long curDone = 0, curTotal = 0, startedAt = 0;
+    /** Onde a revisão profunda parou (posição na lista das obras em dia, por ID): o serviço guarda entre as voltas. */
+    public volatile int deepCursor = 0;
+    public volatile int deepChecked = 0, deepFixed = 0;
     /** Capítulos que cada obra tem no Better Anime depois da cópia (ID da MediocreScan → total). */
     public final Map<Long, Long> have = Collections.synchronizedMap(new LinkedHashMap<Long, Long>());
     public final Map<Long, String> errors = Collections.synchronizedMap(new LinkedHashMap<Long, String>());
@@ -297,10 +302,12 @@ public final class ImportaEngine {
     /* ---------- cópia ---------- */
 
     /** Copia uma obra até o último capítulo. Devolve quantos capítulos entraram no Better Anime. */
-    long copyWork(final Work w) throws IOException, AuthError, Stopped {
+    long copyWork(final Work w) throws IOException, AuthError, Stopped { return copyWork(w, false); }
+
+    long copyWork(final Work w, boolean deep) throws IOException, AuthError, Stopped {
         currentMid = w.mid; currentTitle = w.title; currentCover = w.cover == null ? "" : w.cover;
         curDone = 0; curTotal = 0;
-        status = "Copiando \"" + w.title + "\"";
+        status = (deep ? "Conferindo capítulo por capítulo \"" : "Copiando \"") + w.title + "\"";
         changed();
         final List<Cap> caps = bmChapters(w.id);
         if (caps.isEmpty()) { log("\"" + w.title + "\": sem capítulos publicados no Better Mangá."); return 0; }
@@ -365,11 +372,13 @@ public final class ImportaEngine {
             }
             if (rem == null || rem <= pend.size()) break; // mais de 2000 faltando: pede a próxima leva
         }
-        try { ba(Json.map("action", "finish", "obraId", w.mid, "added", Math.min(100000, added.get()), "remaining", 0L, "defer", false)); }
-        catch (IOException ignored) { /* a obra não estava na fila do site */ }
+        if (added.get() > 0 || !deep) {
+            try { ba(Json.map("action", "finish", "obraId", w.mid, "added", Math.min(100000, added.get()), "remaining", 0L, "defer", false)); }
+            catch (IOException ignored) { /* a obra não estava na fila do site */ }
+        }
         if (skipped.get() > 0) { errors.put(w.mid, skipped.get() + " capítulo(s) sem páginas no Better Mangá"); noPages.put(w.mid, skipped.get()); }
         else { errors.remove(w.mid); noPages.remove(w.mid); }
-        log("\"" + w.title + "\": " + added.get() + " capítulo(s) copiado(s)" + (skipped.get() > 0 ? ", " + skipped.get() + " sem páginas" : "") + ".");
+        if (!deep || added.get() > 0) log("\"" + w.title + "\": " + added.get() + " capítulo(s) copiado(s)" + (skipped.get() > 0 ? ", " + skipped.get() + " sem páginas" : "") + ".");
         return added.get();
     }
 
@@ -379,7 +388,10 @@ public final class ImportaEngine {
      * Copia as obras pedidas (IDs da MediocreScan) ou, com lista vazia, todas as do Better Mangá que faltam ou têm
      * capítulo a menos no Better Anime. Cada obra vai até o último capítulo.
      */
-    public void run(List<Long> only) {
+    public void run(List<Long> only) { run(only, 0); }
+
+    /** Igual a run(only), e ainda confere capítulo por capítulo até "deep" obras que já parecem em dia (em rodízio). */
+    public void run(List<Long> only, int deep) {
         startedAt = System.currentTimeMillis();
         stop = false;
         try {
@@ -399,14 +411,31 @@ public final class ImportaEngine {
             }
             // Primeiro as que têm menos capítulos faltando: mais obras ficam completas cedo.
             Collections.sort(todo, (a, b) -> Long.compare(a.bmCount - val(counts.get(a.mid)), b.bmCount - val(counts.get(b.mid))));
+            // Revisão profunda (pedido do dono 01/01): mesmo com tudo publicado, confere o número de cada capítulo de
+            // algumas obras por volta, em rodízio, e copia os que faltarem no meio. A conta por quantidade não vê isso.
+            List<Work> deepList = new ArrayList<>();
+            if (deep > 0 && (only == null || only.isEmpty())) {
+                List<Work> fine = new ArrayList<>();
+                for (Work w : all) if (!todo.contains(w) && counts.containsKey(w.mid)) fine.add(w);
+                Collections.sort(fine, (a, b) -> Long.compare(a.mid, b.mid));
+                if (!fine.isEmpty()) {
+                    int start = Math.floorMod(deepCursor, fine.size());
+                    for (int i = 0; i < Math.min(deep, fine.size()); i++) deepList.add(fine.get((start + i) % fine.size()));
+                    deepCursor = (start + deepList.size()) % fine.size();
+                }
+            }
+            final java.util.Set<Long> deepIds = new java.util.HashSet<>();
+            for (Work w : deepList) deepIds.add(w.mid);
+            todo.addAll(deepList);
             worksTotal.set(todo.size());
             phase = "copiando";
             if (todo.isEmpty()) { phase = "pronto"; status = "Tudo em dia: nada para copiar."; sub = ""; changed(); return; }
-            log("Começou: " + todo.size() + " obra(s) para copiar.");
+            log("Começou: " + (todo.size() - deepList.size()) + " obra(s) para copiar" + (deepList.isEmpty() ? "" : " e " + deepList.size() + " para conferir capítulo por capítulo") + ".");
             for (Work w : todo) {
                 check();
                 try {
-                    copyWork(w);
+                    long got = copyWork(w, deepIds.contains(w.mid));
+                    if (deepIds.contains(w.mid)) { deepChecked++; if (got > 0) { deepFixed++; log("Revisão: \"" + w.title + "\" tinha " + got + " capítulo(s) faltando no meio."); } }
                     Map<String, Object> r = ba(Json.map("action", "site_list", "filter", "mediocre", "obraId", w.mid));
                     List<Object> items = Json.arr(r.get("items"));
                     if (items != null && !items.isEmpty()) { Long n = Json.whole(Json.obj(items.get(0)).get("chapter_count")); if (n != null) have.put(w.mid, n); }
@@ -418,7 +447,8 @@ public final class ImportaEngine {
                 changed();
             }
             phase = "pronto";
-            status = "Pronto: " + capsAdded.get() + " capítulo(s) copiado(s) em " + worksDone.get() + " obra(s).";
+            status = capsAdded.get() > 0 ? "Pronto: " + capsAdded.get() + " capítulo(s) copiado(s) em " + worksDone.get() + " obra(s)."
+                : "Tudo em dia" + (deepChecked > 0 ? " (" + deepChecked + " obras conferidas capítulo por capítulo)" : "") + ".";
             sub = capsFailed.get() > 0 ? capsFailed.get() + " capítulo(s) sem páginas no Better Mangá ficaram de fora." : "";
             currentTitle = ""; currentMid = 0;
             log(status);
@@ -458,6 +488,8 @@ public final class ImportaEngine {
         m.put("capsTotal", capsTotal.get());
         m.put("capsFailed", capsFailed.get());
         m.put("capsAdded", capsAdded.get());
+        m.put("deepChecked", (long) deepChecked);
+        m.put("deepFixed", (long) deepFixed);
         m.put("startedAt", startedAt);
         Map<String, Object> h = new LinkedHashMap<>();
         synchronized (have) { for (Map.Entry<Long, Long> e : have.entrySet()) h.put(String.valueOf(e.getKey()), e.getValue()); }

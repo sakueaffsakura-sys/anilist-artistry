@@ -114,6 +114,17 @@ final class EnvioEngine {
     static final long REVIEW_RETRY_MS = 10 * 60_000L;
     /** Páginas da lista de obras do site (30 por página) lidas no máximo. */
     static final int REVIEW_MAX_PAGES = 50;
+    /**
+     * Revisão profunda (pedido do dono 01/01): mesmo com as listas mostrando a obra em dia, em cada revisão uma fatia
+     * das obras (1 de cada DEEP_SPREAD, em rodízio pelo número da revisão) é aberta e conferida capítulo por capítulo,
+     * para achar capítulo faltando no meio. Com a revisão a cada 12 h, cada obra é conferida a fundo a cada ~7 dias.
+     */
+    static final int DEEP_SPREAD = 14;
+
+    static boolean deepTurn(long workId, long reviewStartedAt) {
+        long turn = Math.floorMod(reviewStartedAt / REVIEW_EVERY_MS, (long) DEEP_SPREAD);
+        return Math.floorMod(workId, (long) DEEP_SPREAD) == turn;
+    }
 
     /*
      * Rodízio (pedido do dono em 16/11): várias obras recebem capítulos ao mesmo tempo. Cada lote é dividido entre
@@ -2671,7 +2682,7 @@ final class EnvioEngine {
         for (Iterator<WorkRef> it = rv.left.iterator(); it.hasNext();) {
             WorkRef w = it.next();
             Long ok = listOk.get(w.id);
-            boolean fine = !rv.all && ok != null && clock.now() - ok < LIST_OK_MS;
+            boolean fine = !rv.all && ok != null && clock.now() - ok < LIST_OK_MS && !deepTurn(w.id, rv.startedAt);
             boolean newer = updates.containsKey(w.id);
             if (!fine && !newer && !busy.contains(w.id)) continue;
             if (newer) rv.news++;

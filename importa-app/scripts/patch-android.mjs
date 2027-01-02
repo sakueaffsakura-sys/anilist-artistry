@@ -50,12 +50,18 @@ const manifestPath = "android/app/src/main/AndroidManifest.xml";
 let mf = readFileSync(manifestPath, "utf8");
 const perms = ["android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
   "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.ACCESS_WIFI_STATE", "android.permission.ACCESS_NETWORK_STATE",
-  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"].filter((p) => !mf.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join("\n");
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "android.permission.RECEIVE_BOOT_COMPLETED"].filter((p) => !mf.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join("\n");
 if (perms) mf = mf.replace(/<\/manifest>\s*$/, `${perms}\n</manifest>\n`);
 if (!mf.includes(".ImportaService")) {
   mf = mf.replace("</application>", `        <service android:name=".ImportaService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync|specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Cópia de capítulos para o site, pedida pelo usuário, com notificação e botão Parar." />
-        </service>\n    </application>`);
+        </service>
+        <receiver android:name=".ImportaBoot" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>\n    </application>`);
 }
 writeFileSync(manifestPath, mf);
 if (!mf.includes(".ImportaService") || !mf.includes("FOREGROUND_SERVICE_SPECIAL_USE")) throw new Error("Manifesto sem o serviço");

@@ -21,7 +21,9 @@ import java.util.Map;
 
 /** Serviço em primeiro plano: a cópia continua com o app minimizado, a tela apagada ou o app fechado. */
 public class ImportaService extends Service {
-    static final String ACTION_START = "importa.START", ACTION_STOP = "importa.STOP";
+    static final String ACTION_START = "importa.START", ACTION_STOP = "importa.STOP", ACTION_TICK = "importa.TICK";
+    /** Revisão automática: depois de cada volta, espera este tanto (minutos) e confere tudo de novo. */
+    static final int DEFAULT_INTERVAL = 30;
     static final String CHANNEL = "importa", CHANNEL_DONE = "importa-fim";
     static final int NOTIFICATION_ID = 7310;
     static final String PREFS = "importa";
@@ -67,6 +69,8 @@ public class ImportaService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            prefs(this).edit().putBoolean("auto", false).remove("nextAt").apply();
+            cancelAlarm();
             ImportaEngine e = engine;
             if (e != null && running()) {
                 e.requestStop();
@@ -82,16 +86,27 @@ public class ImportaService extends Service {
         if (ACTION_START.equals(action)) {
             code = intent.getStringExtra("code");
             mids = intent.getStringExtra("mids");
+            boolean auto = intent.getBooleanExtra("auto", false) && (mids == null || mids.isEmpty());
+            int every = intent.getIntExtra("interval", DEFAULT_INTERVAL);
+            prefs(this).edit().putBoolean("auto", auto).putInt("interval", Math.max(10, Math.min(24 * 60, every))).putString("autoCode", code).apply();
+        } else if (ACTION_TICK.equals(action)) {
+            // Hora da próxima volta da revisão automática (alarme ou celular ligado de novo).
+            SharedPreferences p = prefs(this);
+            code = p.getString("autoCode", null);
+            mids = "";
+            if (!p.getBoolean("auto", false) || code == null) { if (!running()) stopSelf(); return START_NOT_STICKY; }
         } else {
             // O Android recriou o serviço (app encerrado pela falta de memória): continua a cópia guardada.
             SharedPreferences p = prefs(this);
-            code = p.getString("jobCode", null);
-            mids = p.getString("jobMids", "");
-            if (!p.getBoolean("job", false) || code == null) { stopSelf(); return START_NOT_STICKY; }
+            boolean job = p.getBoolean("job", false), auto = p.getBoolean("auto", false);
+            code = job ? p.getString("jobCode", null) : p.getString("autoCode", null);
+            mids = job ? p.getString("jobMids", "") : "";
+            if ((!job && !auto) || code == null) { stopSelf(); return START_NOT_STICKY; }
         }
         if (!goForeground(build("BA Importa", "Preparando a cópia…", -1, 0, true))) { stopSelf(); return START_NOT_STICKY; }
         if (running()) return START_STICKY;
-        prefs(this).edit().putBoolean("job", true).putString("jobCode", code).putString("jobMids", mids == null ? "" : mids).apply();
+        cancelAlarm();
+        prefs(this).edit().remove("nextAt").putBoolean("job", true).putString("jobCode", code).putString("jobMids", mids == null ? "" : mids).apply();
         launch(code, mids);
         return START_STICKY;
     }
@@ -103,6 +118,7 @@ public class ImportaService extends Service {
             @Override public void changed(ImportaEngine x) { onChanged(x, false); }
             @Override public void log(String line) { addLog(line); }
         });
+        e.deepCursor = prefs(this).getInt("deepCursor", 0);
         // Capítulos sem páginas já vistos antes: não são contados como faltando.
         try {
             Map<String, Object> np = Json.obj(Json.parse(prefs(this).getString("noPages", "{}")));
@@ -111,13 +127,27 @@ public class ImportaService extends Service {
         engine = e;
         acquireLocks();
         worker = new Thread(() -> {
-            try { e.run(only); }
+            boolean auto = prefs(this).getBoolean("auto", false) && only.isEmpty();
+            try { e.run(only, auto ? ImportaEngine.DEEP_PER_RUN : 0); }
             finally {
-                onChanged(e, true);
-                SharedPreferences.Editor ed = prefs(ImportaService.this).edit();
-                ed.putBoolean("job", false);
-                ed.putString("noPages", Json.stringify(e.snapshot().get("noPages"))).apply();
-                finishForeground(e);
+                SharedPreferences p = prefs(ImportaService.this);
+                SharedPreferences.Editor ed = p.edit();
+                ed.putBoolean("job", false).putInt("deepCursor", e.deepCursor);
+                ed.putString("noPages", Json.stringify(e.snapshot().get("noPages")));
+                boolean authFail = "erro".equals(e.phase) && e.status.contains("código");
+                boolean again = p.getBoolean("auto", false) && only.isEmpty() && !e.stopping() && !authFail;
+                if (authFail) ed.putBoolean("auto", false);
+                if (again) {
+                    long next = System.currentTimeMillis() + p.getInt("interval", DEFAULT_INTERVAL) * 60_000L;
+                    ed.putLong("nextAt", next);
+                    ed.apply();
+                    onChanged(e, true);
+                    waitNext(e, next);
+                } else {
+                    ed.remove("nextAt").apply();
+                    onChanged(e, true);
+                    finishForeground(e);
+                }
             }
         }, "importa");
         worker.start();
@@ -134,6 +164,10 @@ public class ImportaService extends Service {
         long now = System.currentTimeMillis();
         Map<String, Object> snap = e.snapshot();
         snap.put("running", !force && running());
+        SharedPreferences pp = prefs(this);
+        snap.put("auto", pp.getBoolean("auto", false));
+        snap.put("interval", (long) pp.getInt("interval", DEFAULT_INTERVAL));
+        snap.put("nextAt", pp.getLong("nextAt", 0));
         synchronized (this) { snap.put("log", new ArrayList<Object>(logs)); }
         String json = Json.stringify(snap);
         if (force || now - lastSave > 3000) { lastSave = now; prefs(this).edit().putString("state", json).apply(); }
@@ -227,6 +261,35 @@ public class ImportaService extends Service {
                 .setColor(0xFF7C4DFF).setAutoCancel(true).setContentIntent(openApp(f)).build());
         }
         stopSelf();
+    }
+
+    /* ---------- revisão automática ---------- */
+
+    /** Fica em primeiro plano avisando a próxima volta e marca o alarme; sem trava de CPU enquanto espera. */
+    private void waitNext(ImportaEngine e, long at) {
+        releaseLocks();
+        String hora = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(at));
+        String text = e.status + " Próxima revisão às " + hora + ".";
+        show(build("Revisão automática ligada", text, 0, 0, true));
+        android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am != null) {
+            PendingIntent pi = tickIntent(this);
+            try {
+                if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi);
+                else am.set(android.app.AlarmManager.RTC_WAKEUP, at, pi);
+            } catch (RuntimeException ignored) { /* sem alarme: volta quando o app abrir */ }
+        }
+    }
+
+    static PendingIntent tickIntent(Context c) {
+        int f = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        Intent i = new Intent(c, ImportaService.class).setAction(ACTION_TICK);
+        return Build.VERSION.SDK_INT >= 26 ? PendingIntent.getForegroundService(c, 3, i, f) : PendingIntent.getService(c, 3, i, f);
+    }
+
+    private void cancelAlarm() {
+        android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        if (am != null) { try { am.cancel(tickIntent(this)); } catch (RuntimeException ignored) { /* ok */ } }
     }
 
     private void acquireLocks() {

@@ -73,6 +73,15 @@
         <button type="button" class="btn primary" id="btn-all" disabled>Copiar tudo que falta</button>
         <button type="button" class="btn danger" id="btn-stop" hidden>Parar</button>
       </div>
+      <div class="auto">
+        <div class="auto-text"><b>Revisão automática</b><small id="auto-info">Confere tudo de novo sozinha, mesmo com tudo publicado, e copia o que aparecer.</small></div>
+        <label class="switch"><input type="checkbox" id="auto" aria-label="Revisão automática"><i></i></label>
+      </div>
+      <label class="every">Conferir a cada
+        <select id="interval" aria-label="Intervalo da revisão automática">
+          <option value="15">15 min</option><option value="30" selected>30 min</option><option value="60">1 hora</option><option value="180">3 horas</option><option value="720">12 horas</option>
+        </select>
+      </label>
       <p class="hint small" id="bg-hint">A cópia continua em segundo plano: pode minimizar, apagar a tela ou fechar o app. Ela aparece na notificação.</p>
       <button type="button" class="link" id="btn-battery" hidden>Liberar da economia de bateria (recomendado)</button>
     </div>

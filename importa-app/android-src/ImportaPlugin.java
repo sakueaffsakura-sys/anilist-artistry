@@ -42,7 +42,9 @@ public class ImportaPlugin extends Plugin {
             ActivityCompat.requestPermissions(getActivity(), new String[] { Manifest.permission.POST_NOTIFICATIONS }, 4031);
         }
         Intent i = new Intent(getContext(), ImportaService.class).setAction(ImportaService.ACTION_START)
-            .putExtra("code", code).putExtra("mids", call.getString("mids", ""));
+            .putExtra("code", code).putExtra("mids", call.getString("mids", ""))
+            .putExtra("auto", Boolean.TRUE.equals(call.getBoolean("auto", false)) || Boolean.TRUE.equals(call.getBoolean("on", false)))
+            .putExtra("interval", call.getInt("interval", ImportaService.DEFAULT_INTERVAL));
         try {
             if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i);
             else getContext().startService(i);
@@ -59,6 +61,26 @@ public class ImportaPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Liga ou desliga a revisão automática: { on, interval (min), code }. Ligar com o serviço parado já começa uma volta. */
+    @PluginMethod
+    public void setAuto(PluginCall call) {
+        boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        int every = Math.max(10, Math.min(24 * 60, call.getInt("interval", ImportaService.DEFAULT_INTERVAL)));
+        android.content.SharedPreferences p = ImportaService.prefs(getContext());
+        p.edit().putBoolean("auto", on).putInt("interval", every).apply();
+        if (!on) {
+            p.edit().remove("nextAt").apply();
+            if (!ImportaService.running()) {
+                try { getContext().startService(new Intent(getContext(), ImportaService.class).setAction(ImportaService.ACTION_STOP)); }
+                catch (RuntimeException ignored) { /* serviço já parado */ }
+            }
+            call.resolve();
+            return;
+        }
+        if (ImportaService.running()) { call.resolve(); return; }
+        start(call);
+    }
+
     /** Estado atual (o último guardado pelo serviço) e se ele está rodando. */
     @PluginMethod
     public void status(PluginCall call) {
@@ -67,6 +89,10 @@ public class ImportaPlugin extends Plugin {
         String s = ImportaService.savedState(getContext());
         if (s != null) { try { r.put("state", new JSObject(s)); } catch (JSONException ignored) { /* ok */ } }
         r.put("log", ImportaService.savedLog(getContext()));
+        android.content.SharedPreferences p = ImportaService.prefs(getContext());
+        r.put("auto", p.getBoolean("auto", false));
+        r.put("interval", p.getInt("interval", ImportaService.DEFAULT_INTERVAL));
+        r.put("nextAt", p.getLong("nextAt", 0));
         call.resolve(r);
     }
 

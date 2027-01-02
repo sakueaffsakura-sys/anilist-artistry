@@ -101,7 +101,11 @@ public class RevisaoTest {
         System.out.println("     pedidos: " + w.pages + " páginas, " + w.opens + " obras abertas; revisão em " + (w.reviewEnd - w.start) / 60000 + " min; fila começou em " + (w.firstSent.containsKey(900L) ? (w.firstSent.get(900L) - w.start) / 60000 : -1) + " min");
         check(w.sent.containsKey(45L) && w.sent.get(45L).size() == 2, "obra do site com 2 capítulos novos recebe os 2");
         check(w.sent.containsKey(900L) && w.sent.get(900L).size() == 40, "a fila termina: 40 capítulos");
-        check(w.openedIds.stream().filter(i -> i <= 60 && i != 45).count() == 0, "obras em dia não gastam pedido próprio");
+        // Em dia: só a fatia da revisão profunda (1 de cada DEEP_SPREAD, todas do mesmo turno) é aberta capítulo por capítulo.
+        java.util.Set<Long> deep = new java.util.HashSet<>();
+        for (Long i : w.openedIds) if (i <= 60 && i != 45) deep.add(Math.floorMod(i, (long) EnvioEngine.DEEP_SPREAD));
+        long deepOpened = w.openedIds.stream().filter(i -> i <= 60 && i != 45).distinct().count();
+        check(deep.size() <= 1 && deepOpened <= (60 + EnvioEngine.DEEP_SPREAD - 1) / EnvioEngine.DEEP_SPREAD, "obras em dia só gastam pedido na fatia da revisão profunda (" + deepOpened + ")");
         check(w.reviewEnd > 0, "a revisão termina");
         World d = new World(); d.listsDown = true; d.limitMs = 8 * 3600_000L; d.run();
         System.out.println("     sem listas: " + d.opens + " obras abertas; revisão em " + (d.reviewEnd - d.start) / 60000 + " min; fila começou em " + (d.firstSent.containsKey(900L) ? (d.firstSent.get(900L) - d.start) / 60000 : -1) + " min");

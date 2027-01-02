@@ -15,7 +15,7 @@ public class ImportaTest {
             public void changed(ImportaEngine x) { }
             public void log(String l) { System.out.println("log2: " + l); }
         });
-        f.run(new ArrayList<Long>());
+        f.run(new ArrayList<Long>(), 40);
         System.out.println("2a: " + f.phase + " | " + f.status);
     }
 }
